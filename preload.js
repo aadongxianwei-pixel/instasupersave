@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld('api', {
   beginBatch: (batchId) => ipcRenderer.invoke('begin-batch', batchId),
   endBatch: (batchId) => ipcRenderer.invoke('end-batch', batchId),
   fetchImageRaw: (payload) => ipcRenderer.invoke('fetch-image-raw', payload),
-  saveImageFile: (payload) => ipcRenderer.invoke('save-image-file', payload)
+  saveImageFile: (payload) => ipcRenderer.invoke('save-image-file', payload),
+  nativeClick: (payload) => ipcRenderer.invoke('native-click', payload)
 });
