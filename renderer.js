@@ -45,11 +45,18 @@ try {
 
 let watchTimer = null;
 let watchWasVisible = false;
+let watchPending = false;
+let watchCycleId = 0;
 let lastWatchTriggerTime = 0;
+let lastWatchHost = '';
 
 const chkWatchEnable = document.getElementById('chkWatchEnable');
 const watchStatusEl = document.getElementById('watchStatus');
 const watchSelectorInput = document.getElementById('watchSelectorInput');
+const watchTimingMode = document.getElementById('watchTimingMode');
+const watchDelayMs = document.getElementById('watchDelayMs');
+const watchClickCount = document.getElementById('watchClickCount');
+const watchClickGapMs = document.getElementById('watchClickGapMs');
 const watchTargetType = document.getElementById('watchTargetType');
 const watchTargetInput = document.getElementById('watchTargetInput');
 const watchTargetXyWrap = document.getElementById('watchTargetXyWrap');
@@ -93,7 +100,7 @@ function updateWatchStatusText() {
     watchStatusEl.style.color = '#d97706';
     return;
   }
-  watchStatusEl.textContent = '后台监测运行中...';
+  watchStatusEl.textContent = '监测中：等待目标出现...';
   watchStatusEl.style.color = '#059669';
 }
 
@@ -103,6 +110,10 @@ function saveCurrentHostWatchRule() {
   watchRules[host] = {
     enabled: chkWatchEnable.checked,
     watchSelector: watchSelectorInput.value.trim(),
+    timingMode: watchTimingMode.value,
+    delayMs: watchDelayMs.value,
+    clickCount: watchClickCount.value,
+    clickGapMs: watchClickGapMs.value,
     targetType: watchTargetType.value,
     targetSelector: watchTargetInput.value.trim(),
     targetX: watchTargetX.value,
@@ -112,20 +123,32 @@ function saveCurrentHostWatchRule() {
   updateWatchStatusText();
 }
 
-function loadCurrentHostWatchRule(urlStr) {
+function loadCurrentHostWatchRule(urlStr, forceReload = false) {
   const host = getCurrentHost(urlStr);
-  const rule = host ? watchRules[host] : null;
+  if (!host) return;
+  if (!forceReload && host === lastWatchHost) return;
+  lastWatchHost = host;
+
+  const rule = watchRules[host];
   if (rule) {
     chkWatchEnable.checked = Boolean(rule.enabled);
     watchSelectorInput.value = rule.watchSelector || '';
-    watchTargetType.value = rule.targetType || 'page:xy';
+    watchTimingMode.value = rule.timingMode || 'delay';
+    watchDelayMs.value = rule.delayMs ?? 0;
+    watchClickCount.value = rule.clickCount ?? 1;
+    watchClickGapMs.value = rule.clickGapMs ?? 250;
+    watchTargetType.value = rule.targetType || 'app:xy';
     watchTargetInput.value = rule.targetSelector || '';
     watchTargetX.value = rule.targetX ?? '';
     watchTargetY.value = rule.targetY ?? '';
   } else {
     chkWatchEnable.checked = false;
     watchSelectorInput.value = '';
-    watchTargetType.value = 'page:xy';
+    watchTimingMode.value = 'delay';
+    watchDelayMs.value = 0;
+    watchClickCount.value = 1;
+    watchClickGapMs.value = 250;
+    watchTargetType.value = 'app:xy';
     watchTargetInput.value = '';
     watchTargetX.value = '';
     watchTargetY.value = '';
@@ -133,6 +156,20 @@ function loadCurrentHostWatchRule(urlStr) {
   syncWatchTargetUi();
   updateWatchStatusText();
   restartBackgroundWatch();
+}
+
+function showAppClickRing(x, y) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.2);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.75);`;
+  const dot = document.createElement('div');
+  dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
+  wrap.appendChild(dot);
+  document.body.appendChild(wrap);
+  wrap.animate([
+    { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 1 },
+    { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }
+  ], { duration: 950, easing: 'ease-out', fill: 'forwards' });
+  setTimeout(() => wrap.remove(), 1000);
 }
 
 let filterState = {
@@ -641,9 +678,21 @@ async function injectWebviewPicker(pickMode) {
 
 function startAppPicker(isXyMode) {
   let hovered = null, prevOutline = '';
-  watchStatusEl.textContent = isXyMode
-    ? '请在软件窗口上点击目标位置获取坐标（按 Esc 取消）'
-    : '请在软件界面点击一个按钮或元素（按 Esc 取消）';
+  let overlay = null, tipBanner = null;
+
+  if (isXyMode) {
+    webview.style.pointerEvents = 'none';
+    overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483645;cursor:crosshair;background:rgba(79,70,229,0.03);';
+    tipBanner = document.createElement('div');
+    tipBanner.textContent = '全窗口取点模式：请移动并点击窗口任意位置（含左侧网页，Esc 取消）';
+    tipBanner.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#4f46e5;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;';
+    document.body.appendChild(overlay);
+    document.body.appendChild(tipBanner);
+    watchStatusEl.textContent = '请在窗口任意位置点击获取坐标（Esc 取消）';
+  } else {
+    watchStatusEl.textContent = '请在软件界面点击一个按钮或元素（按 Esc 取消）';
+  }
   watchStatusEl.style.color = '#d97706';
 
   const buildAppSelector = (el) => {
@@ -669,14 +718,20 @@ function startAppPicker(isXyMode) {
 
   const cleanup = () => {
     if (hovered) hovered.style.outline = prevOutline;
+    if (overlay) overlay.remove();
+    if (tipBanner) tipBanner.remove();
+    webview.style.pointerEvents = '';
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('mouseover', onOver, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('keydown', onKey, true);
   };
   const onMove = (ev) => {
-    if (isXyMode) {
-      watchStatusEl.textContent = `窗口坐标 X: ${Math.round(ev.clientX)}, Y: ${Math.round(ev.clientY)}（点击确定，Esc 取消）`;
+    if (isXyMode && tipBanner) {
+      const x = Math.round(ev.clientX);
+      const y = Math.round(ev.clientY);
+      tipBanner.textContent = `全窗口坐标 X: ${x} , Y: ${y}（点击确定，Esc 取消）`;
+      watchStatusEl.textContent = `窗口坐标 X: ${x}, Y: ${y}`;
     }
   };
   const onOver = (ev) => {
@@ -703,7 +758,8 @@ function startAppPicker(isXyMode) {
     if (isXyMode) {
       watchTargetX.value = x;
       watchTargetY.value = y;
-      statusText.textContent = `已获取窗口坐标：X=${x}, Y=${y}`;
+      showAppClickRing(x, y);
+      statusText.textContent = `已获取全窗口坐标：X=${x}, Y=${y}`;
     } else {
       watchTargetInput.value = sel;
       statusText.textContent = `已记录选择器：${sel}`;
@@ -751,6 +807,9 @@ btnClearWatch.addEventListener('click', () => {
   watchTargetInput.value = '';
   watchTargetX.value = '';
   watchTargetY.value = '';
+  watchDelayMs.value = 0;
+  watchClickCount.value = 1;
+  watchClickGapMs.value = 250;
   chkWatchEnable.checked = false;
   const host = getCurrentHost();
   if (host && watchRules[host]) {
@@ -782,6 +841,10 @@ watchSelectorInput.addEventListener('input', () => {
   watchWasVisible = false;
   restartBackgroundWatch();
 });
+watchTimingMode.addEventListener('change', saveCurrentHostWatchRule);
+watchDelayMs.addEventListener('input', saveCurrentHostWatchRule);
+watchClickCount.addEventListener('input', saveCurrentHostWatchRule);
+watchClickGapMs.addEventListener('input', saveCurrentHostWatchRule);
 watchTargetType.addEventListener('change', () => {
   syncWatchTargetUi();
   saveCurrentHostWatchRule();
@@ -790,13 +853,71 @@ watchTargetInput.addEventListener('input', saveCurrentHostWatchRule);
 watchTargetX.addEventListener('input', saveCurrentHostWatchRule);
 watchTargetY.addEventListener('input', saveCurrentHostWatchRule);
 
-async function triggerWatchAction() {
+async function clickInWebviewAt(wx, wy) {
+  try {
+    return await webview.executeJavaScript(`
+      (() => {
+        try {
+          const showRing = (rx, ry) => {
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:34px;height:34px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.2);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.75);';
+            const dot = document.createElement('div');
+            dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
+            wrap.appendChild(dot);
+            document.body.appendChild(wrap);
+            wrap.animate([
+              { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 1 },
+              { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }
+            ], { duration: 950, easing: 'ease-out', fill: 'forwards' });
+            setTimeout(() => wrap.remove(), 1000);
+          };
+          showRing(${wx}, ${wy});
+
+          let el = document.elementFromPoint(${wx}, ${wy});
+          while (el && el.shadowRoot) {
+            const inner = el.shadowRoot.elementFromPoint(${wx}, ${wy});
+            if (!inner || inner === el) break;
+            el = inner;
+          }
+          if (!el || el.disabled) return 'none';
+          const opts = { bubbles: true, cancelable: true, view: window, clientX: ${wx}, clientY: ${wy} };
+          try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
+          try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+          try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
+          try { el.dispatchEvent(new MouseEvent('click', opts)); } catch {}
+          try { el.click(); } catch {}
+          return el.tagName ? el.tagName.toLowerCase() : 'el';
+        } catch { return false; }
+      })();
+    `);
+  } catch {
+    return false;
+  }
+}
+
+async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
   const modeVal = watchTargetType.value;
+  const stepTag = totalSteps > 1 ? ` [${stepIndex}/${totalSteps}]` : '';
 
   if (modeVal === 'app:xy') {
     const x = Number(watchTargetX.value);
     const y = Number(watchTargetY.value);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+
+    showAppClickRing(x, y);
+
+    const wvRect = webview.getBoundingClientRect();
+    const insideWebview = x >= wvRect.left && x <= wvRect.right && y >= wvRect.top && y <= wvRect.bottom;
+
+    if (insideWebview) {
+      const wx = Math.round(x - wvRect.left);
+      const wy = Math.round(y - wvRect.top);
+      const tag = await clickInWebviewAt(wx, wy);
+      watchStatusEl.textContent = `已点击窗口(${x},${y})→网页<${tag || 'el'}>${stepTag} (${new Date().toLocaleTimeString()})`;
+      watchStatusEl.style.color = '#059669';
+      return;
+    }
+
     let el = document.elementFromPoint(x, y);
     while (el && el.shadowRoot) {
       const inner = el.shadowRoot.elementFromPoint(x, y);
@@ -812,10 +933,10 @@ async function triggerWatchAction() {
         try { clickable.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
         try { clickable.dispatchEvent(new MouseEvent('click', opts)); } catch {}
         try { clickable.click(); } catch {}
-        watchStatusEl.textContent = `已点击窗口(${x},${y})最顶层 (${new Date().toLocaleTimeString()})`;
-        watchStatusEl.style.color = '#059669';
       }
     }
+    watchStatusEl.textContent = `已点击窗口(${x},${y})最顶层${stepTag} (${new Date().toLocaleTimeString()})`;
+    watchStatusEl.style.color = '#059669';
     return;
   }
 
@@ -823,32 +944,11 @@ async function triggerWatchAction() {
     const x = Number(watchTargetX.value);
     const y = Number(watchTargetY.value);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    try {
-      const clickedTag = await webview.executeJavaScript(`
-        (() => {
-          try {
-            let el = document.elementFromPoint(${x}, ${y});
-            while (el && el.shadowRoot) {
-              const inner = el.shadowRoot.elementFromPoint(${x}, ${y});
-              if (!inner || inner === el) break;
-              el = inner;
-            }
-            if (!el || el.disabled) return false;
-            const opts = { bubbles: true, cancelable: true, view: window, clientX: ${x}, clientY: ${y} };
-            try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
-            try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
-            try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
-            try { el.dispatchEvent(new MouseEvent('click', opts)); } catch {}
-            try { el.click(); } catch {}
-            return el.tagName ? el.tagName.toLowerCase() : true;
-          } catch { return false; }
-        })();
-      `);
-      if (clickedTag) {
-        watchStatusEl.textContent = `已点击网页(${x},${y})最顶层 <${clickedTag}> (${new Date().toLocaleTimeString()})`;
-        watchStatusEl.style.color = '#059669';
-      }
-    } catch {}
+    const clickedTag = await clickInWebviewAt(x, y);
+    if (clickedTag) {
+      watchStatusEl.textContent = `已点击网页(${x},${y})最顶层 <${clickedTag}>${stepTag} (${new Date().toLocaleTimeString()})`;
+      watchStatusEl.style.color = '#059669';
+    }
     return;
   }
 
@@ -860,8 +960,10 @@ async function triggerWatchAction() {
     try {
       const btn = document.querySelector(appSel);
       if (btn && !btn.disabled) {
+        const r = btn.getBoundingClientRect();
+        showAppClickRing(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
         btn.click();
-        watchStatusEl.textContent = `已触发软件点击 (${new Date().toLocaleTimeString()})`;
+        watchStatusEl.textContent = `已触发软件点击${stepTag} (${new Date().toLocaleTimeString()})`;
         watchStatusEl.style.color = '#059669';
       }
     } catch {}
@@ -881,21 +983,116 @@ async function triggerWatchAction() {
             const r = el.getBoundingClientRect();
             const st = getComputedStyle(el);
             if (r.width < 4 || r.height < 4 || st.display === 'none' || st.visibility === 'hidden') return false;
+            const rx = Math.round(r.left + r.width / 2);
+            const ry = Math.round(r.top + r.height / 2);
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:34px;height:34px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.2);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.75);';
+            const dot = document.createElement('div');
+            dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
+            wrap.appendChild(dot);
+            document.body.appendChild(wrap);
+            wrap.animate([
+              { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 1 },
+              { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }
+            ], { duration: 950, easing: 'ease-out', fill: 'forwards' });
+            setTimeout(() => wrap.remove(), 1000);
             el.click();
             return true;
           } catch { return false; }
         })();
       `);
       if (ok) {
-        watchStatusEl.textContent = `已触发页面点击 (${new Date().toLocaleTimeString()})`;
+        watchStatusEl.textContent = `已触发页面点击${stepTag} (${new Date().toLocaleTimeString()})`;
         watchStatusEl.style.color = '#059669';
       }
     } catch {}
   }
 }
 
+async function waitForWatchedElementLoaded(sel, cycleId) {
+  const startAt = Date.now();
+  let lastSizeKey = '';
+  let stableCount = 0;
+
+  while (Date.now() - startAt < 15000) {
+    if (!chkWatchEnable.checked || cycleId !== watchCycleId) return false;
+    try {
+      const state = await webview.executeJavaScript(`
+        (() => {
+          try {
+            const el = document.querySelector(${JSON.stringify(sel)});
+            if (!el) return { visible: false };
+            const r = el.getBoundingClientRect();
+            const st = getComputedStyle(el);
+            if (r.width < 4 || r.height < 4 || st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) {
+              return { visible: false };
+            }
+            const imgs = el.tagName === 'IMG' ? [el] : Array.from(el.querySelectorAll('img'));
+            const imgsReady = imgs.every(img => img.complete);
+            const docReady = document.readyState === 'complete';
+            const sizeKey = Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height) + ',' + el.childElementCount;
+            return { visible: true, ready: docReady && imgsReady, sizeKey };
+          } catch {
+            return { visible: false };
+          }
+        })();
+      `);
+      if (!state || !state.visible) return false;
+      if (state.ready && state.sizeKey === lastSizeKey) {
+        stableCount++;
+        if (stableCount >= 2) return true;
+      } else {
+        stableCount = 0;
+        lastSizeKey = state.sizeKey || '';
+      }
+    } catch {
+      return false;
+    }
+    await wait(250);
+  }
+  return true;
+}
+
+async function runWatchTriggerSequence(sel, cycleId) {
+  const mode = watchTimingMode.value;
+  const delay = Math.max(0, Math.min(60000, Number(watchDelayMs.value) || 0));
+  const count = Math.max(1, Math.min(20, Math.round(Number(watchClickCount.value) || 1)));
+  const gap = Math.max(50, Math.min(10000, Number(watchClickGapMs.value) || 250));
+
+  try {
+    if (mode === 'loaded') {
+      watchStatusEl.textContent = '已发现元素，等待加载完全...';
+      watchStatusEl.style.color = '#d97706';
+      const ok = await waitForWatchedElementLoaded(sel, cycleId);
+      if (!ok || !chkWatchEnable.checked || cycleId !== watchCycleId) return;
+    }
+
+    if (delay > 0) {
+      const endTime = Date.now() + delay;
+      while (Date.now() < endTime) {
+        if (!chkWatchEnable.checked || cycleId !== watchCycleId) return;
+        const leftSec = Math.max(0, (endTime - Date.now()) / 1000).toFixed(1);
+        watchStatusEl.textContent = `已发现元素，倒计时 ${leftSec}s 后点击...`;
+        watchStatusEl.style.color = '#d97706';
+        await wait(Math.min(200, Math.max(20, endTime - Date.now())));
+      }
+    }
+
+    watchWasVisible = true;
+    lastWatchTriggerTime = Date.now();
+
+    for (let i = 0; i < count; i++) {
+      if (!chkWatchEnable.checked || cycleId !== watchCycleId) break;
+      await triggerWatchAction(i + 1, count);
+      if (i < count - 1) await wait(gap);
+    }
+  } finally {
+    watchPending = false;
+  }
+}
+
 async function pollWatchElement() {
-  if (!chkWatchEnable.checked) return;
+  if (!chkWatchEnable.checked || watchPending) return;
   const sel = watchSelectorInput.value.trim();
   if (!sel) return;
 
@@ -917,12 +1114,15 @@ async function pollWatchElement() {
 
     if (isVisibleNow && !watchWasVisible) {
       if (Date.now() - lastWatchTriggerTime >= 2500) {
-        watchWasVisible = true;
-        lastWatchTriggerTime = Date.now();
-        await triggerWatchAction();
+        watchPending = true;
+        const cycleId = ++watchCycleId;
+        await runWatchTriggerSequence(sel, cycleId);
       }
     } else if (!isVisibleNow) {
-      watchWasVisible = false;
+      if (watchWasVisible) {
+        watchWasVisible = false;
+        updateWatchStatusText();
+      }
     }
   } catch {}
 }
@@ -932,6 +1132,8 @@ function restartBackgroundWatch() {
     clearInterval(watchTimer);
     watchTimer = null;
   }
+  watchCycleId++;
+  watchPending = false;
   watchWasVisible = false;
   if (chkWatchEnable.checked && watchSelectorInput.value.trim()) {
     watchTimer = setInterval(pollWatchElement, 800);
@@ -1323,7 +1525,10 @@ document.getElementById('btnGo').addEventListener('click', () => {
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnGo').click(); });
 document.getElementById('btnBack').addEventListener('click', () => webview.goBack());
 document.getElementById('btnForward').addEventListener('click', () => webview.goForward());
-document.getElementById('btnReload').addEventListener('click', () => webview.reload());
+document.getElementById('btnReload').addEventListener('click', () => {
+  watchWasVisible = false;
+  webview.reload();
+});
 document.getElementById('btnClear').addEventListener('click', () => {
   imagesMap.clear();
   renderedKeys.clear();
@@ -1336,13 +1541,13 @@ document.getElementById('btnScanNow').addEventListener('click', () => scanDomIma
 webview.addEventListener('did-navigate', (e) => {
   urlInput.value = e.url;
   watchWasVisible = false;
-  loadCurrentHostWatchRule(e.url);
+  loadCurrentHostWatchRule(e.url, false);
 });
 webview.addEventListener('did-finish-load', () => {
   const curUrl = cleanPageUrl(webview.getURL());
   const curTitle = safePageTitle();
   if (curUrl && curTitle) urlTitleCache.set(curUrl, curTitle);
-  loadCurrentHostWatchRule(curUrl);
+  loadCurrentHostWatchRule(curUrl, false);
   scanDomImages(true);
 });
 
