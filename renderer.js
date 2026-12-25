@@ -82,7 +82,7 @@ function saveWatchRules() {
 function syncWatchTargetUi() {
   const val = watchTargetType.value;
   const isCustomSel = val === 'app:custom' || val === 'page:custom';
-  const isXyMode = ['page:xy', 'app:xy', 'page:native_xy', 'app:native_xy', 'page:os_xy', 'app:os_xy'].includes(val);
+  const isXyMode = ['page:xy', 'app:xy', 'page:native_xy', 'app:native_xy'].includes(val);
 
   watchTargetInput.style.display = isCustomSel ? '' : 'none';
   watchTargetXyWrap.style.display = isXyMode ? 'flex' : 'none';
@@ -828,11 +828,11 @@ btnPickTarget.addEventListener('click', () => {
   const val = watchTargetType.value;
   if (val === 'app:custom') {
     startAppPicker(false);
-  } else if (val === 'app:xy' || val === 'app:native_xy' || val === 'app:os_xy') {
+  } else if (val === 'app:xy' || val === 'app:native_xy') {
     startAppPicker(true);
   } else if (val === 'page:custom') {
     injectWebviewPicker('target');
-  } else if (val === 'page:xy' || val === 'page:native_xy' || val === 'page:os_xy') {
+  } else if (val === 'page:xy' || val === 'page:native_xy') {
     injectWebviewPicker('page_xy');
   }
 });
