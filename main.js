@@ -3,7 +3,6 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
-const { spawn } = require('child_process');
 
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 
@@ -20,71 +19,6 @@ let browserSession;
 
 const batchStates = new Map();
 const domainStrategyCache = new Map();
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-let psMouseProc = null;
-
-function ensureWindowsMouseWorker() {
-  if (psMouseProc && !psMouseProc.killed) return psMouseProc;
-  const psScript = [
-    'Add-Type -TypeDefinition @"',
-    'using System;',
-    'using System.Runtime.InteropServices;',
-    'public class NativeMouse {',
-    '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
-    '  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);',
-    '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
-    '  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);',
-    '  public static void Init() {',
-    '    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { try { SetProcessDPIAware(); } catch {} }',
-    '  }',
-    '  public static void ClickAt(int x, int y, int holdMs) {',
-    '    SetCursorPos(x, y);',
-    '    System.Threading.Thread.Sleep(25);',
-    '    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);',
-    '    System.Threading.Thread.Sleep(holdMs);',
-    '    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);',
-    '  }',
-    '}',
-    '"@',
-    '[NativeMouse]::Init()',
-    'while (($line = [Console]::In.ReadLine()) -ne $null) {',
-    '  $parts = $line.Split(",")',
-    '  if ($parts.Length -ge 2) {',
-    '    [NativeMouse]::ClickAt([int]$parts[0], [int]$parts[1], 55)',
-    '    [Console]::Out.WriteLine("OK")',
-    '    [Console]::Out.Flush()',
-    '  }',
-    '}'
-  ].join('\r\n');
-
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-  psMouseProc = spawn(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
-  );
-  psMouseProc.on('exit', () => { psMouseProc = null; });
-  return psMouseProc;
-}
-
-function osClickWindows(physX, physY) {
-  return new Promise((resolve, reject) => {
-    const proc = ensureWindowsMouseWorker();
-    const timer = setTimeout(() => { cleanup(); resolve(); }, 4000);
-    const onData = (chunk) => {
-      if (chunk.toString().includes('OK')) { cleanup(); resolve(); }
-    };
-    const onErr = (err) => { cleanup(); reject(err); };
-    const cleanup = () => {
-      clearTimeout(timer);
-      proc.stdout.off('data', onData);
-      proc.off('error', onErr);
-    };
-    proc.stdout.on('data', onData);
-    proc.once('error', onErr);
-    proc.stdin.write(Math.round(physX) + ',' + Math.round(physY) + '\n');
-  });
-}
 
 function getBatchState(batchId) {
   if (!batchStates.has(batchId)) {
@@ -265,6 +199,73 @@ ipcMain.handle('copy-text', (_, text) => {
   clipboard.writeText(String(text || ''));
   return true;
 });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { spawn } = require('child_process');
+let psMouseProc = null;
+
+function ensureWindowsMouseWorker() {
+  if (psMouseProc && !psMouseProc.killed) return psMouseProc;
+  const psScript = [
+    'Add-Type -TypeDefinition @"',
+    'using System;',
+    'using System.Runtime.InteropServices;',
+    'public class NativeMouse {',
+    '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
+    '  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);',
+    '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
+    '  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);',
+    '  public static void Init() {',
+    '    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { try { SetProcessDPIAware(); } catch {} }',
+    '  }',
+    '  public static void ClickAt(int x, int y, int holdMs) {',
+    '    SetCursorPos(x, y);',
+    '    System.Threading.Thread.Sleep(25);',
+    '    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);',
+    '    System.Threading.Thread.Sleep(holdMs);',
+    '    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);',
+    '  }',
+    '}',
+    '"@',
+    '[NativeMouse]::Init()',
+    'while (($line = [Console]::In.ReadLine()) -ne $null) {',
+    '  $parts = $line.Split(",")',
+    '  if ($parts.Length -ge 2) {',
+    '    [NativeMouse]::ClickAt([int]$parts[0], [int]$parts[1], 55)',
+    '    [Console]::Out.WriteLine("OK")',
+    '    [Console]::Out.Flush()',
+    '  }',
+    '}'
+  ].join('\r\n');
+
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  psMouseProc = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+  );
+  psMouseProc.on('exit', () => { psMouseProc = null; });
+  return psMouseProc;
+}
+
+function osClickWindows(physX, physY) {
+  return new Promise((resolve, reject) => {
+    const proc = ensureWindowsMouseWorker();
+    const timer = setTimeout(() => { cleanup(); resolve(); }, 4000);
+    const onData = (chunk) => {
+      if (chunk.toString().includes('OK')) { cleanup(); resolve(); }
+    };
+    const onErr = (err) => { cleanup(); reject(err); };
+    const cleanup = () => {
+      clearTimeout(timer);
+      proc.stdout.off('data', onData);
+      proc.off('error', onErr);
+    };
+    proc.stdout.on('data', onData);
+    proc.once('error', onErr);
+    proc.stdin.write(Math.round(physX) + ',' + Math.round(physY) + '\n');
+  });
+}
 
 ipcMain.handle('native-click', async (_, { mode = 'cdp', target, webContentsId, x, y, appX, appY, button = 'left', clickCount = 1 }) => {
   try {
