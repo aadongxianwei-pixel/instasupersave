@@ -20,8 +20,6 @@ let browserSession;
 const batchStates = new Map();
 const domainStrategyCache = new Map();
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function getBatchState(batchId) {
   if (!batchStates.has(batchId)) {
     batchStates.set(batchId, { hashes: new Set(), usedNames: new Set() });
@@ -202,29 +200,24 @@ ipcMain.handle('copy-text', (_, text) => {
   return true;
 });
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 ipcMain.handle('native-click', async (_, { target, webContentsId, x, y, button = 'left', clickCount = 1 }) => {
   try {
     let wc = null;
     if (target === 'webview') {
-      if (typeof webContentsId === 'number') {
-        wc = webContents.fromId(webContentsId);
-      }
+      if (typeof webContentsId === 'number') wc = webContents.fromId(webContentsId);
       if (!wc || wc.isDestroyed()) {
         wc = webContents.getAllWebContents().find(c => c.getType() === 'webview' && !c.isDestroyed()) || null;
       }
     } else {
       wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
     }
-
-    if (!wc || wc.isDestroyed()) {
-      return { ok: false, error: '未找到目标 webContents' };
-    }
+    if (!wc || wc.isDestroyed()) return { ok: false, error: '未找到目标 webContents' };
 
     const tx = Math.round(Number(x));
     const ty = Math.round(Number(y));
-    if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
-      return { ok: false, error: '坐标无效' };
-    }
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) return { ok: false, error: '坐标无效' };
 
     try { wc.focus(); } catch {}
 
