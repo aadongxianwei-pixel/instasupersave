@@ -212,8 +212,10 @@
         <div class="side-row" style="gap:4px;">
           <span style="white-space:nowrap;">出现后点击:</span>
           <select id="watchTargetType" style="padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;">
-            <option value="app:native_xy">底层注入：全窗口坐标(穿透跨域)</option>
-            <option value="page:native_xy">底层注入：网页坐标(穿透跨域)</option>
+            <option value="app:native_xy">底层CDP注入：全窗口坐标(后台穿透)</option>
+            <option value="page:native_xy">底层CDP注入：网页坐标(后台穿透)</option>
+            <option value="app:os_xy">系统级真实鼠标：全窗口坐标(100%穿透)</option>
+            <option value="page:os_xy">系统级真实鼠标：网页坐标(100%穿透)</option>
             <option value="app:xy">全窗口坐标(JS模拟)</option>
             <option value="page:xy">网页相对坐标(JS模拟)</option>
             <option value="app:#btnReload">软件：刷新页面</option>
@@ -240,7 +242,7 @@
           <span style="font-size:11px;">间隔</span>
           <input id="nativeLoopMs" type="number" min="150" max="60000" step="100" value="2000" style="width:58px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
           <span style="font-size:11px;">ms</span>
-          <span style="font-size:11px;color:#6b7280;margin-left:auto;">底层注入可穿透跨域 iframe</span>
+          <span style="font-size:11px;color:#6b7280;margin-left:auto;">CDP后台穿透 / 系统鼠标100%穿透</span>
         </div>
       </div>
 
