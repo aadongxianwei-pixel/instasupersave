@@ -52,6 +52,9 @@ const watchStatusEl = document.getElementById('watchStatus');
 const watchSelectorInput = document.getElementById('watchSelectorInput');
 const watchTargetType = document.getElementById('watchTargetType');
 const watchTargetInput = document.getElementById('watchTargetInput');
+const watchTargetXyWrap = document.getElementById('watchTargetXyWrap');
+const watchTargetX = document.getElementById('watchTargetX');
+const watchTargetY = document.getElementById('watchTargetY');
 const btnPickWatch = document.getElementById('btnPickWatch');
 const btnClearWatch = document.getElementById('btnClearWatch');
 const btnPickTarget = document.getElementById('btnPickTarget');
@@ -66,9 +69,13 @@ function saveWatchRules() {
 
 function syncWatchTargetUi() {
   const val = watchTargetType.value;
-  const needCustom = val === 'app:custom' || val === 'page:custom';
-  watchTargetInput.style.display = needCustom ? '' : 'none';
-  btnPickTarget.style.display = needCustom ? '' : 'none';
+  const isCustomSel = val === 'app:custom' || val === 'page:custom';
+  const isXyMode = val === 'page:xy' || val === 'app:xy';
+
+  watchTargetInput.style.display = isCustomSel ? '' : 'none';
+  watchTargetXyWrap.style.display = isXyMode ? 'flex' : 'none';
+  btnPickTarget.style.display = (isCustomSel || isXyMode) ? '' : 'none';
+  btnPickTarget.textContent = isXyMode ? '获取坐标' : '点选目标';
   watchTargetInput.placeholder = val === 'app:custom'
     ? '软件内元素选择器 (如 #btnSaveAll)'
     : '网页普通按钮选择器 (不点监测框)';
@@ -97,7 +104,9 @@ function saveCurrentHostWatchRule() {
     enabled: chkWatchEnable.checked,
     watchSelector: watchSelectorInput.value.trim(),
     targetType: watchTargetType.value,
-    targetSelector: watchTargetInput.value.trim()
+    targetSelector: watchTargetInput.value.trim(),
+    targetX: watchTargetX.value,
+    targetY: watchTargetY.value
   };
   saveWatchRules();
   updateWatchStatusText();
@@ -109,13 +118,17 @@ function loadCurrentHostWatchRule(urlStr) {
   if (rule) {
     chkWatchEnable.checked = Boolean(rule.enabled);
     watchSelectorInput.value = rule.watchSelector || '';
-    watchTargetType.value = rule.targetType || 'app:#btnReload';
+    watchTargetType.value = rule.targetType || 'page:xy';
     watchTargetInput.value = rule.targetSelector || '';
+    watchTargetX.value = rule.targetX ?? '';
+    watchTargetY.value = rule.targetY ?? '';
   } else {
     chkWatchEnable.checked = false;
     watchSelectorInput.value = '';
-    watchTargetType.value = 'app:#btnReload';
+    watchTargetType.value = 'page:xy';
     watchTargetInput.value = '';
+    watchTargetX.value = '';
+    watchTargetY.value = '';
   }
   syncWatchTargetUi();
   updateWatchStatusText();
@@ -524,9 +537,12 @@ async function scanDomImages(includeBg = false) {
 }
 
 async function injectWebviewPicker(pickMode) {
-  const tipText = pickMode === 'watch'
-    ? '请点击网页上要【后台监测】的元素（按 Esc 取消）'
-    : '请点击网页上出现后要【联动点击】的普通按钮（按 Esc 取消）';
+  let tipText = '请点击网页上要【后台监测】的元素（按 Esc 取消）';
+  if (pickMode === 'target') {
+    tipText = '请点击网页上出现后要【联动点击】的普通按钮（按 Esc 取消）';
+  } else if (pickMode === 'page_xy') {
+    tipText = '请在左侧网页上点击要记录的坐标位置（实时显示 X/Y，按 Esc 取消）';
+  }
 
   watchStatusEl.textContent = tipText;
   watchStatusEl.style.color = '#d97706';
@@ -535,13 +551,14 @@ async function injectWebviewPicker(pickMode) {
       (() => {
         if (window.__ipPickerCleanup) window.__ipPickerCleanup();
         let hovered = null, prevOutline = '';
+        const pickMode = ${JSON.stringify(pickMode)};
         const toast = document.createElement('div');
         toast.textContent = ${JSON.stringify(tipText)};
         toast.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;';
         document.body.appendChild(toast);
 
         const buildSelector = (el) => {
-          const target = ${pickMode === 'target' ? "el.closest('a, button, [role=\"button\"]') || el" : 'el'};
+          const target = pickMode === 'target' ? (el.closest('a, button, [role="button"]') || el) : el;
           if (target.id) return '#' + CSS.escape(target.id);
           const testId = target.getAttribute('data-testid');
           if (testId) return '[data-testid="' + CSS.escape(testId) + '"]';
@@ -574,6 +591,7 @@ async function injectWebviewPicker(pickMode) {
         const cleanup = () => {
           if (hovered) hovered.style.outline = prevOutline;
           toast.remove();
+          document.removeEventListener('mousemove', onMove, true);
           document.removeEventListener('mouseover', onOver, true);
           document.removeEventListener('click', onClick, true);
           document.removeEventListener('keydown', onKey, true);
@@ -581,7 +599,13 @@ async function injectWebviewPicker(pickMode) {
         };
         window.__ipPickerCleanup = cleanup;
 
+        const onMove = (ev) => {
+          if (pickMode === 'page_xy') {
+            toast.textContent = '当前网页坐标 X: ' + Math.round(ev.clientX) + ' , Y: ' + Math.round(ev.clientY) + ' （点击确定，Esc 取消）';
+          }
+        };
         const onOver = (ev) => {
+          if (pickMode === 'page_xy') return;
           if (hovered) hovered.style.outline = prevOutline;
           hovered = ev.target;
           prevOutline = hovered.style.outline;
@@ -596,11 +620,14 @@ async function injectWebviewPicker(pickMode) {
         const onClick = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          const sel = buildSelector(ev.target);
+          const x = Math.round(ev.clientX);
+          const y = Math.round(ev.clientY);
+          const sel = pickMode === 'page_xy' ? '' : buildSelector(ev.target);
           cleanup();
-          console.log('__IP_PICKED__:' + JSON.stringify({ mode: ${JSON.stringify(pickMode)}, host: location.hostname, selector: sel }));
+          console.log('__IP_PICKED__:' + JSON.stringify({ mode: pickMode, host: location.hostname, selector: sel, x, y }));
         };
 
+        document.addEventListener('mousemove', onMove, true);
         document.addEventListener('mouseover', onOver, true);
         document.addEventListener('click', onClick, true);
         document.addEventListener('keydown', onKey, true);
@@ -612,9 +639,11 @@ async function injectWebviewPicker(pickMode) {
   }
 }
 
-function startAppElementPicker() {
+function startAppPicker(isXyMode) {
   let hovered = null, prevOutline = '';
-  watchStatusEl.textContent = '请在软件界面点击一个按钮或元素（按 Esc 取消）';
+  watchStatusEl.textContent = isXyMode
+    ? '请在软件窗口上点击目标位置获取坐标（按 Esc 取消）'
+    : '请在软件界面点击一个按钮或元素（按 Esc 取消）';
   watchStatusEl.style.color = '#d97706';
 
   const buildAppSelector = (el) => {
@@ -640,12 +669,18 @@ function startAppElementPicker() {
 
   const cleanup = () => {
     if (hovered) hovered.style.outline = prevOutline;
+    document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('mouseover', onOver, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('keydown', onKey, true);
   };
+  const onMove = (ev) => {
+    if (isXyMode) {
+      watchStatusEl.textContent = `窗口坐标 X: ${Math.round(ev.clientX)}, Y: ${Math.round(ev.clientY)}（点击确定，Esc 取消）`;
+    }
+  };
   const onOver = (ev) => {
-    if (ev.target === webview) return;
+    if (isXyMode || ev.target === webview) return;
     if (hovered) hovered.style.outline = prevOutline;
     hovered = ev.target;
     prevOutline = hovered.style.outline;
@@ -658,17 +693,27 @@ function startAppElementPicker() {
     }
   };
   const onClick = (ev) => {
-    if (ev.target === webview) return;
+    if (!isXyMode && ev.target === webview) return;
     ev.preventDefault();
     ev.stopPropagation();
-    const sel = buildAppSelector(ev.target);
+    const x = Math.round(ev.clientX);
+    const y = Math.round(ev.clientY);
+    const sel = isXyMode ? '' : buildAppSelector(ev.target);
     cleanup();
-    watchTargetInput.value = sel;
+    if (isXyMode) {
+      watchTargetX.value = x;
+      watchTargetY.value = y;
+      statusText.textContent = `已获取窗口坐标：X=${x}, Y=${y}`;
+    } else {
+      watchTargetInput.value = sel;
+      statusText.textContent = `已记录选择器：${sel}`;
+    }
     saveCurrentHostWatchRule();
     restartBackgroundWatch();
   };
 
   setTimeout(() => {
+    document.addEventListener('mousemove', onMove, true);
     document.addEventListener('mouseover', onOver, true);
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey, true);
@@ -680,15 +725,20 @@ webview.addEventListener('console-message', (e) => {
   if (msg.startsWith('__IP_PICKED__:')) {
     try {
       const data = JSON.parse(msg.slice('__IP_PICKED__:'.length));
-      if (!data || !data.selector) return;
-      if (data.mode === 'watch') {
+      if (!data) return;
+      if (data.mode === 'watch' && data.selector) {
         watchSelectorInput.value = data.selector;
-      } else if (data.mode === 'target') {
+        statusText.textContent = `已记录监测选择器：${data.selector}`;
+      } else if (data.mode === 'target' && data.selector) {
         watchTargetInput.value = data.selector;
+        statusText.textContent = `已记录目标选择器：${data.selector}`;
+      } else if (data.mode === 'page_xy') {
+        watchTargetX.value = data.x;
+        watchTargetY.value = data.y;
+        statusText.textContent = `已获取网页坐标：X=${data.x}, Y=${data.y}`;
       }
       saveCurrentHostWatchRule();
       restartBackgroundWatch();
-      statusText.textContent = `已记录选择器：${data.selector}`;
     } catch {}
   } else if (msg === '__IP_PICK_CANCEL__') {
     updateWatchStatusText();
@@ -698,6 +748,9 @@ webview.addEventListener('console-message', (e) => {
 btnPickWatch.addEventListener('click', () => injectWebviewPicker('watch'));
 btnClearWatch.addEventListener('click', () => {
   watchSelectorInput.value = '';
+  watchTargetInput.value = '';
+  watchTargetX.value = '';
+  watchTargetY.value = '';
   chkWatchEnable.checked = false;
   const host = getCurrentHost();
   if (host && watchRules[host]) {
@@ -708,10 +761,15 @@ btnClearWatch.addEventListener('click', () => {
   updateWatchStatusText();
 });
 btnPickTarget.addEventListener('click', () => {
-  if (watchTargetType.value === 'app:custom') {
-    startAppElementPicker();
-  } else if (watchTargetType.value === 'page:custom') {
+  const val = watchTargetType.value;
+  if (val === 'app:custom') {
+    startAppPicker(false);
+  } else if (val === 'app:xy') {
+    startAppPicker(true);
+  } else if (val === 'page:custom') {
     injectWebviewPicker('target');
+  } else if (val === 'page:xy') {
+    injectWebviewPicker('page_xy');
   }
 });
 
@@ -729,9 +787,71 @@ watchTargetType.addEventListener('change', () => {
   saveCurrentHostWatchRule();
 });
 watchTargetInput.addEventListener('input', saveCurrentHostWatchRule);
+watchTargetX.addEventListener('input', saveCurrentHostWatchRule);
+watchTargetY.addEventListener('input', saveCurrentHostWatchRule);
 
 async function triggerWatchAction() {
   const modeVal = watchTargetType.value;
+
+  if (modeVal === 'app:xy') {
+    const x = Number(watchTargetX.value);
+    const y = Number(watchTargetY.value);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    if (el && el !== webview) {
+      const clickable = el.closest('button, a, input, select, label, [role="button"]') || el;
+      if (!clickable.disabled) {
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
+        try { clickable.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
+        try { clickable.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+        try { clickable.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
+        try { clickable.dispatchEvent(new MouseEvent('click', opts)); } catch {}
+        try { clickable.click(); } catch {}
+        watchStatusEl.textContent = `已点击窗口(${x},${y})最顶层 (${new Date().toLocaleTimeString()})`;
+        watchStatusEl.style.color = '#059669';
+      }
+    }
+    return;
+  }
+
+  if (modeVal === 'page:xy') {
+    const x = Number(watchTargetX.value);
+    const y = Number(watchTargetY.value);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    try {
+      const clickedTag = await webview.executeJavaScript(`
+        (() => {
+          try {
+            let el = document.elementFromPoint(${x}, ${y});
+            while (el && el.shadowRoot) {
+              const inner = el.shadowRoot.elementFromPoint(${x}, ${y});
+              if (!inner || inner === el) break;
+              el = inner;
+            }
+            if (!el || el.disabled) return false;
+            const opts = { bubbles: true, cancelable: true, view: window, clientX: ${x}, clientY: ${y} };
+            try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
+            try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+            try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
+            try { el.dispatchEvent(new MouseEvent('click', opts)); } catch {}
+            try { el.click(); } catch {}
+            return el.tagName ? el.tagName.toLowerCase() : true;
+          } catch { return false; }
+        })();
+      `);
+      if (clickedTag) {
+        watchStatusEl.textContent = `已点击网页(${x},${y})最顶层 <${clickedTag}> (${new Date().toLocaleTimeString()})`;
+        watchStatusEl.style.color = '#059669';
+      }
+    } catch {}
+    return;
+  }
+
   if (modeVal.startsWith('app:')) {
     const appSel = modeVal === 'app:custom'
       ? watchTargetInput.value.trim()
