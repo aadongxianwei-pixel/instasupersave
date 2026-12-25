@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -202,69 +202,114 @@ ipcMain.handle('copy-text', (_, text) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const { spawn } = require('child_process');
+
+let koffiMouse = null;
+try {
+  const koffi = require('koffi');
+  const user32 = koffi.load('user32.dll');
+  koffiMouse = {
+    SetCursorPos: user32.func('bool __stdcall SetCursorPos(int X, int Y)'),
+    mouse_event: user32.func('void __stdcall mouse_event(uint32_t dwFlags, int dx, int dy, uint32_t dwData, uintptr_t dwExtraInfo)')
+  };
+} catch {}
+
 let psMouseProc = null;
+let psStderrBuf = '';
 
 function ensureWindowsMouseWorker() {
   if (psMouseProc && !psMouseProc.killed) return psMouseProc;
+  psStderrBuf = '';
+  const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const psScript = [
-    'Add-Type -TypeDefinition @"',
-    'using System;',
-    'using System.Runtime.InteropServices;',
-    'public class NativeMouse {',
-    '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
-    '  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);',
-    '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
-    '  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);',
-    '  public static void Init() {',
-    '    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { try { SetProcessDPIAware(); } catch {} }',
+    'try {',
+    '  Add-Type -TypeDefinition @"',
+    '  using System;',
+    '  using System.Runtime.InteropServices;',
+    '  public class NativeMouse {',
+    '    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
+    '    [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);',
+    '    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
+    '    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);',
+    '    public static void Init() {',
+    '      try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { try { SetProcessDPIAware(); } catch {} }',
+    '    }',
+    '    public static void ClickAt(int x, int y, int holdMs) {',
+    '      SetCursorPos(x, y);',
+    '      System.Threading.Thread.Sleep(30);',
+    '      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);',
+    '      System.Threading.Thread.Sleep(holdMs);',
+    '      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);',
+    '    }',
     '  }',
-    '  public static void ClickAt(int x, int y, int holdMs) {',
-    '    SetCursorPos(x, y);',
-    '    System.Threading.Thread.Sleep(25);',
-    '    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);',
-    '    System.Threading.Thread.Sleep(holdMs);',
-    '    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);',
-    '  }',
-    '}',
     '"@',
-    '[NativeMouse]::Init()',
-    'while (($line = [Console]::In.ReadLine()) -ne $null) {',
-    '  $parts = $line.Split(",")',
-    '  if ($parts.Length -ge 2) {',
-    '    [NativeMouse]::ClickAt([int]$parts[0], [int]$parts[1], 55)',
-    '    [Console]::Out.WriteLine("OK")',
-    '    [Console]::Out.Flush()',
+    '  [NativeMouse]::Init()',
+    '  $sr = New-Object System.IO.StreamReader([System.Console]::OpenStandardInput())',
+    '  while (($line = $sr.ReadLine()) -ne $null) {',
+    '    $parts = $line.Split(",")',
+    '    if ($parts.Length -ge 2) {',
+    '      [NativeMouse]::ClickAt([int]$parts[0], [int]$parts[1], 55)',
+    '      [Console]::Out.WriteLine("OK")',
+    '      [Console]::Out.Flush()',
+    '    }',
     '  }',
+    '} catch {',
+    '  [Console]::Error.WriteLine($_.Exception.ToString())',
+    '  exit 1',
     '}'
   ].join('\r\n');
 
   const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
   psMouseProc = spawn(
-    'powershell.exe',
+    psExe,
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
   );
+  psMouseProc.stderr.on('data', (d) => { psStderrBuf += d.toString(); });
   psMouseProc.on('exit', () => { psMouseProc = null; });
   return psMouseProc;
 }
 
-function osClickWindows(physX, physY) {
-  return new Promise((resolve, reject) => {
+async function osClickWindows(physX, physY) {
+  const tx = Math.round(physX);
+  const ty = Math.round(physY);
+
+  // 优先使用 koffi 直接调用 user32.dll（毫秒级，最稳定）
+  if (koffiMouse) {
+    koffiMouse.SetCursorPos(tx, ty);
+    await sleep(30);
+    koffiMouse.mouse_event(0x0002, 0, 0, 0, 0);
+    await sleep(55);
+    koffiMouse.mouse_event(0x0004, 0, 0, 0, 0);
+    return 'koffi';
+  }
+
+  // 兜底：修复后的 PowerShell（出错会真实抛出，不再吞错）
+  await new Promise((resolve, reject) => {
     const proc = ensureWindowsMouseWorker();
-    const timer = setTimeout(() => { cleanup(); resolve(); }, 4000);
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('PowerShell 响应超时: ' + (psStderrBuf || '建议执行 npm install koffi')));
+    }, 10000);
     const onData = (chunk) => {
       if (chunk.toString().includes('OK')) { cleanup(); resolve(); }
+    };
+    const onExit = (code) => {
+      cleanup();
+      reject(new Error('PowerShell 退出(' + code + '): ' + psStderrBuf));
     };
     const onErr = (err) => { cleanup(); reject(err); };
     const cleanup = () => {
       clearTimeout(timer);
       proc.stdout.off('data', onData);
+      proc.off('exit', onExit);
       proc.off('error', onErr);
     };
     proc.stdout.on('data', onData);
+    proc.once('exit', onExit);
     proc.once('error', onErr);
-    proc.stdin.write(Math.round(physX) + ',' + Math.round(physY) + '\n');
+    proc.stdin.write(tx + ',' + ty + '\n');
   });
+  return 'powershell';
 }
 
 ipcMain.handle('native-click', async (_, { mode = 'cdp', target, webContentsId, x, y, appX, appY, button = 'left', clickCount = 1 }) => {
@@ -274,7 +319,7 @@ ipcMain.handle('native-click', async (_, { mode = 'cdp', target, webContentsId, 
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
-      await sleep(40);
+      await sleep(50);
 
       const bounds = mainWindow.getContentBounds();
       const zoom = mainWindow.webContents.getZoomFactor() || 1;
@@ -286,8 +331,8 @@ ipcMain.handle('native-click', async (_, { mode = 'cdp', target, webContentsId, 
       if (process.platform !== 'win32') {
         return { ok: false, error: '系统级鼠标当前仅支持 Windows，请使用底层CDP注入' };
       }
-      await osClickWindows(phys.x, phys.y);
-      return { ok: true, mode: 'os', x: phys.x, y: phys.y };
+      const engine = await osClickWindows(phys.x, phys.y);
+      return { ok: true, mode: 'os-' + engine, x: phys.x, y: phys.y };
     }
 
     let wc = null;
