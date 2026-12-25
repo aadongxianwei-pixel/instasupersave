@@ -212,8 +212,10 @@
         <div class="side-row" style="gap:4px;">
           <span style="white-space:nowrap;">出现后点击:</span>
           <select id="watchTargetType" style="padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;">
-            <option value="app:xy">全窗口坐标(含网页/软件)</option>
-            <option value="page:xy">网页相对坐标(最顶层)</option>
+            <option value="app:native_xy">底层注入：全窗口坐标(穿透跨域)</option>
+            <option value="page:native_xy">底层注入：网页坐标(穿透跨域)</option>
+            <option value="app:xy">全窗口坐标(JS模拟)</option>
+            <option value="page:xy">网页相对坐标(JS模拟)</option>
             <option value="app:#btnReload">软件：刷新页面</option>
             <option value="app:#btnAutoScroll">软件：自动滚动/停止</option>
             <option value="app:#btnScanNow">软件：重新扫描</option>
@@ -229,6 +231,16 @@
             Y <input id="watchTargetY" type="number" min="0" placeholder="Y" style="width:56px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
           </span>
           <button id="btnPickTarget" class="primary" style="padding:4px 7px;font-size:11px;">获取坐标</button>
+          <button id="btnTestWatchClick" class="pick" style="padding:4px 7px;font-size:11px;">立即点击</button>
+        </div>
+        <div class="side-row" style="gap:4px;">
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#059669;font-weight:600;">
+            <input id="chkNativeLoop" type="checkbox" /> 定时循环点击
+          </label>
+          <span style="font-size:11px;">间隔</span>
+          <input id="nativeLoopMs" type="number" min="150" max="60000" step="100" value="2000" style="width:58px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
+          <span style="font-size:11px;">ms</span>
+          <span style="font-size:11px;color:#6b7280;margin-left:auto;">底层注入可穿透跨域 iframe</span>
         </div>
       </div>
 
