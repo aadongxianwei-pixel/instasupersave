@@ -65,6 +65,11 @@ const watchTargetY = document.getElementById('watchTargetY');
 const btnPickWatch = document.getElementById('btnPickWatch');
 const btnClearWatch = document.getElementById('btnClearWatch');
 const btnPickTarget = document.getElementById('btnPickTarget');
+const btnTestWatchClick = document.getElementById('btnTestWatchClick');
+const chkNativeLoop = document.getElementById('chkNativeLoop');
+const nativeLoopMs = document.getElementById('nativeLoopMs');
+let nativeLoopTimer = null;
+let nativeLoopBusy = false;
 
 function getCurrentHost(urlStr) {
   try { return new URL(urlStr || webview.getURL()).hostname; } catch { return ''; }
@@ -77,7 +82,7 @@ function saveWatchRules() {
 function syncWatchTargetUi() {
   const val = watchTargetType.value;
   const isCustomSel = val === 'app:custom' || val === 'page:custom';
-  const isXyMode = val === 'page:xy' || val === 'app:xy';
+  const isXyMode = ['page:xy', 'app:xy', 'page:native_xy', 'app:native_xy'].includes(val);
 
   watchTargetInput.style.display = isCustomSel ? '' : 'none';
   watchTargetXyWrap.style.display = isXyMode ? 'flex' : 'none';
@@ -137,7 +142,7 @@ function loadCurrentHostWatchRule(urlStr, forceReload = false) {
     watchDelayMs.value = rule.delayMs ?? 0;
     watchClickCount.value = rule.clickCount ?? 1;
     watchClickGapMs.value = rule.clickGapMs ?? 250;
-    watchTargetType.value = rule.targetType || 'app:xy';
+    watchTargetType.value = rule.targetType || 'app:native_xy';
     watchTargetInput.value = rule.targetSelector || '';
     watchTargetX.value = rule.targetX ?? '';
     watchTargetY.value = rule.targetY ?? '';
@@ -148,7 +153,7 @@ function loadCurrentHostWatchRule(urlStr, forceReload = false) {
     watchDelayMs.value = 0;
     watchClickCount.value = 1;
     watchClickGapMs.value = 250;
-    watchTargetType.value = 'app:xy';
+    watchTargetType.value = 'app:native_xy';
     watchTargetInput.value = '';
     watchTargetX.value = '';
     watchTargetY.value = '';
@@ -823,11 +828,11 @@ btnPickTarget.addEventListener('click', () => {
   const val = watchTargetType.value;
   if (val === 'app:custom') {
     startAppPicker(false);
-  } else if (val === 'app:xy') {
+  } else if (val === 'app:xy' || val === 'app:native_xy') {
     startAppPicker(true);
   } else if (val === 'page:custom') {
     injectWebviewPicker('target');
-  } else if (val === 'page:xy') {
+  } else if (val === 'page:xy' || val === 'page:native_xy') {
     injectWebviewPicker('page_xy');
   }
 });
@@ -903,6 +908,32 @@ async function clickInWebviewAt(wx, wy) {
 async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
   const modeVal = watchTargetType.value;
   const stepTag = totalSteps > 1 ? ` [${stepIndex}/${totalSteps}]` : '';
+  const getWebviewIdSafe = () => { try { return webview.getWebContentsId(); } catch { return null; } };
+
+  if (modeVal === 'app:native_xy') {
+    const x = Number(watchTargetX.value), y = Number(watchTargetY.value);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    showAppClickRing(x, y);
+    const wvRect = webview.getBoundingClientRect();
+    const inWv = x >= wvRect.left && x <= wvRect.right && y >= wvRect.top && y <= wvRect.bottom;
+    const res = inWv
+      ? await window.api.nativeClick({ target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x - wvRect.left), y: Math.round(y - wvRect.top) })
+      : await window.api.nativeClick({ target: 'main', x: Math.round(x), y: Math.round(y) });
+    watchStatusEl.textContent = res && res.ok ? `底层注入(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `底层注入失败: ${res && res.error}`;
+    watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
+    return;
+  }
+
+  if (modeVal === 'page:native_xy') {
+    const x = Number(watchTargetX.value), y = Number(watchTargetY.value);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const wvRect = webview.getBoundingClientRect();
+    showAppClickRing(Math.round(wvRect.left + x), Math.round(wvRect.top + y));
+    const res = await window.api.nativeClick({ target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x), y: Math.round(y) });
+    watchStatusEl.textContent = res && res.ok ? `底层注入网页(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `底层注入失败: ${res && res.error}`;
+    watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
+    return;
+  }
 
   if (modeVal === 'app:xy') {
     const x = Number(watchTargetX.value);
@@ -1623,6 +1654,33 @@ document.getElementById('btnApplyFilter').addEventListener('click', () => {
   filterModal.classList.remove('open');
   renderCurrentPage();
 });
+
+async function executeConfiguredClickSequence() {
+  const count = Math.max(1, Math.min(20, Math.round(Number(watchClickCount.value) || 1)));
+  const gap = Math.max(50, Math.min(10000, Number(watchClickGapMs.value) || 250));
+  for (let i = 0; i < count; i++) {
+    await triggerWatchAction(i + 1, count);
+    if (i < count - 1) await wait(gap);
+  }
+}
+
+btnTestWatchClick.addEventListener('click', () => executeConfiguredClickSequence());
+
+function restartNativeLoop() {
+  if (nativeLoopTimer) { clearInterval(nativeLoopTimer); nativeLoopTimer = null; }
+  if (!chkNativeLoop.checked) { updateWatchStatusText(); return; }
+  const interval = Math.max(150, Math.min(60000, Number(nativeLoopMs.value) || 2000));
+  const tick = async () => {
+    if (!chkNativeLoop.checked || nativeLoopBusy) return;
+    nativeLoopBusy = true;
+    try { await executeConfiguredClickSequence(); } finally { nativeLoopBusy = false; }
+  };
+  tick();
+  nativeLoopTimer = setInterval(tick, interval);
+}
+
+chkNativeLoop.addEventListener('change', restartNativeLoop);
+nativeLoopMs.addEventListener('change', () => { if (chkNativeLoop.checked) restartNativeLoop(); });
 
 document.getElementById('lightbox').addEventListener('click', () => {
   document.getElementById('lightbox').classList.remove('open');
