@@ -160,16 +160,16 @@ function loadCurrentHostWatchRule(urlStr, forceReload = false) {
 
 function showAppClickRing(x, y) {
   const wrap = document.createElement('div');
-  wrap.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.2);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.75);`;
+  wrap.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.22);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.8);`;
   const dot = document.createElement('div');
   dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
   wrap.appendChild(dot);
   document.body.appendChild(wrap);
   wrap.animate([
-    { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 1 },
-    { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }
-  ], { duration: 950, easing: 'ease-out', fill: 'forwards' });
-  setTimeout(() => wrap.remove(), 1000);
+    { transform: 'translate(-50%,-50%) scale(0.7)', opacity: 1 },
+    { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 }
+  ], { duration: 1400, easing: 'ease-out', fill: 'forwards' });
+  setTimeout(() => wrap.remove(), 1450);
 }
 
 let filterState = {
@@ -860,16 +860,16 @@ async function clickInWebviewAt(wx, wy) {
         try {
           const showRing = (rx, ry) => {
             const wrap = document.createElement('div');
-            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:34px;height:34px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.2);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.75);';
+            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.22);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.8);';
             const dot = document.createElement('div');
             dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
             wrap.appendChild(dot);
             document.body.appendChild(wrap);
             wrap.animate([
-              { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 1 },
-              { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }
-            ], { duration: 950, easing: 'ease-out', fill: 'forwards' });
-            setTimeout(() => wrap.remove(), 1000);
+              { transform: 'translate(-50%,-50%) scale(0.7)', opacity: 1 },
+              { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 }
+            ], { duration: 1400, easing: 'ease-out', fill: 'forwards' });
+            setTimeout(() => wrap.remove(), 1450);
           };
           showRing(${wx}, ${wy});
 
@@ -880,13 +880,18 @@ async function clickInWebviewAt(wx, wy) {
             el = inner;
           }
           if (!el || el.disabled) return 'none';
+          const target = el.closest('a, button, input, textarea, select, label, [role="button"]') || el;
           const opts = { bubbles: true, cancelable: true, view: window, clientX: ${wx}, clientY: ${wy} };
-          try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
-          try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
-          try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
-          try { el.dispatchEvent(new MouseEvent('click', opts)); } catch {}
-          try { el.click(); } catch {}
-          return el.tagName ? el.tagName.toLowerCase() : 'el';
+          try { target.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
+          try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+          try { if (typeof target.focus === 'function') target.focus(); } catch {}
+          try { target.dispatchEvent(new FocusEvent('focus', { bubbles: false })); } catch {}
+          try { target.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); } catch {}
+          try { target.dispatchEvent(new PointerEvent('pointerup', opts)); } catch {}
+          try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
+          try { target.dispatchEvent(new MouseEvent('click', opts)); } catch {}
+          try { target.click(); } catch {}
+          return target.tagName ? target.tagName.toLowerCase() : 'el';
         } catch { return false; }
       })();
     `);
@@ -912,6 +917,7 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
     if (insideWebview) {
       const wx = Math.round(x - wvRect.left);
       const wy = Math.round(y - wvRect.top);
+      try { webview.focus(); } catch {}
       const tag = await clickInWebviewAt(wx, wy);
       watchStatusEl.textContent = `已点击窗口(${x},${y})→网页<${tag || 'el'}>${stepTag} (${new Date().toLocaleTimeString()})`;
       watchStatusEl.style.color = '#059669';
@@ -925,11 +931,15 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
       el = inner;
     }
     if (el && el !== webview) {
-      const clickable = el.closest('button, a, input, select, label, [role="button"]') || el;
+      const clickable = el.closest('button, a, input, textarea, select, label, [role="button"]') || el;
       if (!clickable.disabled) {
         const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
         try { clickable.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
         try { clickable.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+        try { if (typeof clickable.focus === 'function') clickable.focus(); } catch {}
+        try { clickable.dispatchEvent(new FocusEvent('focus', { bubbles: false })); } catch {}
+        try { clickable.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); } catch {}
+        try { clickable.dispatchEvent(new PointerEvent('pointerup', opts)); } catch {}
         try { clickable.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
         try { clickable.dispatchEvent(new MouseEvent('click', opts)); } catch {}
         try { clickable.click(); } catch {}
@@ -944,6 +954,7 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
     const x = Number(watchTargetX.value);
     const y = Number(watchTargetY.value);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    try { webview.focus(); } catch {}
     const clickedTag = await clickInWebviewAt(x, y);
     if (clickedTag) {
       watchStatusEl.textContent = `已点击网页(${x},${y})最顶层 <${clickedTag}>${stepTag} (${new Date().toLocaleTimeString()})`;
@@ -962,6 +973,7 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
       if (btn && !btn.disabled) {
         const r = btn.getBoundingClientRect();
         showAppClickRing(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+        try { if (typeof btn.focus === 'function') btn.focus(); } catch {}
         btn.click();
         watchStatusEl.textContent = `已触发软件点击${stepTag} (${new Date().toLocaleTimeString()})`;
         watchStatusEl.style.color = '#059669';
@@ -975,6 +987,7 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
     const watchSel = watchSelectorInput.value.trim();
     if (!pageSel || pageSel === watchSel) return;
     try {
+      try { webview.focus(); } catch {}
       const ok = await webview.executeJavaScript(`
         (() => {
           try {
@@ -986,16 +999,17 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
             const rx = Math.round(r.left + r.width / 2);
             const ry = Math.round(r.top + r.height / 2);
             const wrap = document.createElement('div');
-            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:34px;height:34px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.2);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.75);';
+            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.22);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.8);';
             const dot = document.createElement('div');
             dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
             wrap.appendChild(dot);
             document.body.appendChild(wrap);
             wrap.animate([
-              { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 1 },
-              { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }
-            ], { duration: 950, easing: 'ease-out', fill: 'forwards' });
-            setTimeout(() => wrap.remove(), 1000);
+              { transform: 'translate(-50%,-50%) scale(0.7)', opacity: 1 },
+              { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 }
+            ], { duration: 1400, easing: 'ease-out', fill: 'forwards' });
+            setTimeout(() => wrap.remove(), 1450);
+            try { if (typeof el.focus === 'function') el.focus(); } catch {}
             el.click();
             return true;
           } catch { return false; }
