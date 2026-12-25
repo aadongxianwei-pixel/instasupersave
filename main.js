@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -19,6 +19,8 @@ let browserSession;
 
 const batchStates = new Map();
 const domainStrategyCache = new Map();
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function getBatchState(batchId) {
   if (!batchStates.has(batchId)) {
@@ -198,6 +200,44 @@ ipcMain.handle('open-folder', async (_, dirPath) => {
 ipcMain.handle('copy-text', (_, text) => {
   clipboard.writeText(String(text || ''));
   return true;
+});
+
+ipcMain.handle('native-click', async (_, { target, webContentsId, x, y, button = 'left', clickCount = 1 }) => {
+  try {
+    let wc = null;
+    if (target === 'webview') {
+      if (typeof webContentsId === 'number') {
+        wc = webContents.fromId(webContentsId);
+      }
+      if (!wc || wc.isDestroyed()) {
+        wc = webContents.getAllWebContents().find(c => c.getType() === 'webview' && !c.isDestroyed()) || null;
+      }
+    } else {
+      wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+    }
+
+    if (!wc || wc.isDestroyed()) {
+      return { ok: false, error: '未找到目标 webContents' };
+    }
+
+    const tx = Math.round(Number(x));
+    const ty = Math.round(Number(y));
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return { ok: false, error: '坐标无效' };
+    }
+
+    try { wc.focus(); } catch {}
+
+    wc.sendInputEvent({ type: 'mouseMove', x: tx, y: ty });
+    await sleep(25);
+    wc.sendInputEvent({ type: 'mouseDown', x: tx, y: ty, button, clickCount });
+    await sleep(50);
+    wc.sendInputEvent({ type: 'mouseUp', x: tx, y: ty, button, clickCount });
+
+    return { ok: true, x: tx, y: ty };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
 });
 
 ipcMain.handle('begin-batch', (_, batchId) => {
