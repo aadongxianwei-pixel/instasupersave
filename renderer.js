@@ -82,7 +82,7 @@ function saveWatchRules() {
 function syncWatchTargetUi() {
   const val = watchTargetType.value;
   const isCustomSel = val === 'app:custom' || val === 'page:custom';
-  const isXyMode = ['page:xy', 'app:xy', 'page:native_xy', 'app:native_xy'].includes(val);
+  const isXyMode = ['page:xy', 'app:xy', 'page:native_xy', 'app:native_xy', 'page:os_xy', 'app:os_xy'].includes(val);
 
   watchTargetInput.style.display = isCustomSel ? '' : 'none';
   watchTargetXyWrap.style.display = isXyMode ? 'flex' : 'none';
@@ -828,11 +828,11 @@ btnPickTarget.addEventListener('click', () => {
   const val = watchTargetType.value;
   if (val === 'app:custom') {
     startAppPicker(false);
-  } else if (val === 'app:xy' || val === 'app:native_xy') {
+  } else if (val === 'app:xy' || val === 'app:native_xy' || val === 'app:os_xy') {
     startAppPicker(true);
   } else if (val === 'page:custom') {
     injectWebviewPicker('target');
-  } else if (val === 'page:xy' || val === 'page:native_xy') {
+  } else if (val === 'page:xy' || val === 'page:native_xy' || val === 'page:os_xy') {
     injectWebviewPicker('page_xy');
   }
 });
@@ -909,28 +909,52 @@ async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
   const modeVal = watchTargetType.value;
   const stepTag = totalSteps > 1 ? ` [${stepIndex}/${totalSteps}]` : '';
   const getWebviewIdSafe = () => { try { return webview.getWebContentsId(); } catch { return null; } };
+  const checkXyInput = () => {
+    if (watchTargetX.value.trim() === '' || watchTargetY.value.trim() === '') {
+      watchStatusEl.textContent = '请先获取或填写 X / Y 坐标';
+      watchStatusEl.style.color = '#dc2626';
+      return false;
+    }
+    return true;
+  };
+
+  if (modeVal === 'app:os_xy' || modeVal === 'page:os_xy') {
+    if (!checkXyInput()) return;
+    const rawX = Number(watchTargetX.value), rawY = Number(watchTargetY.value);
+    if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
+    const wvRect = webview.getBoundingClientRect();
+    const appX = modeVal === 'page:os_xy' ? Math.round(wvRect.left + rawX) : Math.round(rawX);
+    const appY = modeVal === 'page:os_xy' ? Math.round(wvRect.top + rawY) : Math.round(rawY);
+    showAppClickRing(appX, appY);
+    const res = await window.api.nativeClick({ mode: 'os', appX, appY });
+    watchStatusEl.textContent = res && res.ok ? `${res.mode}(${res.x},${res.y})${stepTag} (${new Date().toLocaleTimeString()})` : `系统点击失败: ${res && res.error}`;
+    watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
+    return;
+  }
 
   if (modeVal === 'app:native_xy') {
+    if (!checkXyInput()) return;
     const x = Number(watchTargetX.value), y = Number(watchTargetY.value);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     showAppClickRing(x, y);
     const wvRect = webview.getBoundingClientRect();
     const inWv = x >= wvRect.left && x <= wvRect.right && y >= wvRect.top && y <= wvRect.bottom;
     const res = inWv
-      ? await window.api.nativeClick({ target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x - wvRect.left), y: Math.round(y - wvRect.top) })
-      : await window.api.nativeClick({ target: 'main', x: Math.round(x), y: Math.round(y) });
-    watchStatusEl.textContent = res && res.ok ? `底层注入(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `底层注入失败: ${res && res.error}`;
+      ? await window.api.nativeClick({ mode: 'cdp', target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x - wvRect.left), y: Math.round(y - wvRect.top) })
+      : await window.api.nativeClick({ mode: 'cdp', target: 'main', x: Math.round(x), y: Math.round(y) });
+    watchStatusEl.textContent = res && res.ok ? `${res.mode || 'CDP'}注入(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `注入失败: ${res && res.error}`;
     watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
     return;
   }
 
   if (modeVal === 'page:native_xy') {
+    if (!checkXyInput()) return;
     const x = Number(watchTargetX.value), y = Number(watchTargetY.value);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const wvRect = webview.getBoundingClientRect();
     showAppClickRing(Math.round(wvRect.left + x), Math.round(wvRect.top + y));
-    const res = await window.api.nativeClick({ target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x), y: Math.round(y) });
-    watchStatusEl.textContent = res && res.ok ? `底层注入网页(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `底层注入失败: ${res && res.error}`;
+    const res = await window.api.nativeClick({ mode: 'cdp', target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x), y: Math.round(y) });
+    watchStatusEl.textContent = res && res.ok ? `${res.mode || 'CDP'}网页(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `注入失败: ${res && res.error}`;
     watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
     return;
   }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -273,7 +273,6 @@ async function osClickWindows(physX, physY) {
   const tx = Math.round(physX);
   const ty = Math.round(physY);
 
-  // 优先使用 koffi 直接调用 user32.dll（毫秒级，最稳定）
   if (koffiMouse) {
     koffiMouse.SetCursorPos(tx, ty);
     await sleep(30);
@@ -283,12 +282,11 @@ async function osClickWindows(physX, physY) {
     return 'koffi';
   }
 
-  // 兜底：修复后的 PowerShell（出错会真实抛出，不再吞错）
   await new Promise((resolve, reject) => {
     const proc = ensureWindowsMouseWorker();
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error('PowerShell 响应超时: ' + (psStderrBuf || '建议执行 npm install koffi')));
+      reject(new Error('PowerShell 响应超时: ' + (psStderrBuf || '请确认已安装 koffi')));
     }, 10000);
     const onData = (chunk) => {
       if (chunk.toString().includes('OK')) { cleanup(); resolve(); }
