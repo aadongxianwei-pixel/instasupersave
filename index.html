@@ -195,6 +195,8 @@
         <div class="side-row" style="gap:4px;">
           <span style="white-space:nowrap;">出现后点击:</span>
           <select id="watchTargetType" style="padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;">
+            <option value="page:xy">网页：坐标点击(最顶层)</option>
+            <option value="app:xy">软件：窗口坐标(最顶层)</option>
             <option value="app:#btnReload">软件：刷新页面</option>
             <option value="app:#btnAutoScroll">软件：自动滚动/停止</option>
             <option value="app:#btnScanNow">软件：重新扫描</option>
@@ -205,7 +207,11 @@
           </select>
           <input id="watchTargetInput" type="text" placeholder="目标选择器"
             style="flex:1;min-width:80px;padding:4px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;display:none;" />
-          <button id="btnPickTarget" style="padding:4px 7px;font-size:11px;display:none;">点选目标</button>
+          <span id="watchTargetXyWrap" style="display:flex;align-items:center;gap:4px;">
+            X <input id="watchTargetX" type="number" min="0" placeholder="X" style="width:58px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
+            Y <input id="watchTargetY" type="number" min="0" placeholder="Y" style="width:58px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
+          </span>
+          <button id="btnPickTarget" class="primary" style="padding:4px 7px;font-size:11px;">获取坐标</button>
         </div>
       </div>
 
