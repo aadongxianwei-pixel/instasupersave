@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -9,7 +9,7 @@ app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 const chromeVer = process.versions.chrome || '126.0.0.0';
 const majorVer = chromeVer.split('.')[0];
 const CLEAN_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
-const IMG_ACCEPT = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
+const MEDIA_ACCEPT = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,video/*,*/*;q=0.8';
 app.userAgentFallback = CLEAN_UA;
 
 const PARTITION = 'persist:browser';
@@ -33,7 +33,7 @@ function sanitizeName(name, maxLen = 80) {
     .replace(/\s+/g, ' ')
     .replace(/[. ]+$/g, '')
     .trim()
-    .slice(0, maxLen) || 'image';
+    .slice(0, maxLen) || 'media';
 }
 
 function inferExt(url, mime) {
@@ -45,10 +45,15 @@ function inferExt(url, mime) {
     'image/gif': 'gif',
     'image/svg+xml': 'svg',
     'image/avif': 'avif',
-    'image/bmp': 'bmp'
+    'image/bmp': 'bmp',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-m4v': 'm4v',
+    'video/ogg': 'ogv'
   };
   if (mime && map[mime]) return map[mime];
-  const m = String(url).split('?')[0].match(/\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)$/i);
+  const m = String(url).split('?')[0].match(/\.(jpg|jpeg|png|webp|gif|svg|avif|bmp|mp4|webm|mov|m4v|ogv)$/i);
   return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
 }
 
@@ -143,11 +148,21 @@ function createWindow() {
     if (details.statusCode < 200 || details.statusCode >= 300) return;
     if (!/^https?:\/\//i.test(details.url)) return;
 
+    const cleanUrl = details.url.split('?')[0].toLowerCase();
+    if (/\.(m3u8|mpd|m4s|ts)$/i.test(cleanUrl)) return;
+
     const headers = details.responseHeaders || {};
     const ctKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type');
     const ct = ctKey ? headers[ctKey].join(';').toLowerCase() : '';
-    const isImage = details.resourceType === 'image' || ct.includes('image/');
-    if (!isImage) return;
+
+    const isVideo = details.resourceType === 'media'
+      || ct.includes('video/')
+      || /\.(mp4|webm|mov|m4v|ogv)$/i.test(cleanUrl);
+    const isImage = details.resourceType === 'image'
+      || ct.includes('image/')
+      || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)$/i.test(cleanUrl);
+
+    if (!isImage && !isVideo) return;
 
     const lenKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-length');
     const size = lenKey ? parseInt(headers[lenKey][0], 10) || 0 : 0;
@@ -156,7 +171,8 @@ function createWindow() {
       url: details.url,
       mime: ct.split(';')[0].trim(),
       size,
-      referer: details.referrer || ''
+      referer: details.referrer || '',
+      mediaType: isVideo ? 'video' : 'image'
     });
   });
 
@@ -200,178 +216,6 @@ ipcMain.handle('copy-text', (_, text) => {
   return true;
 });
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const { spawn } = require('child_process');
-
-let koffiMouse = null;
-try {
-  const koffi = require('koffi');
-  const user32 = koffi.load('user32.dll');
-  koffiMouse = {
-    SetCursorPos: user32.func('bool __stdcall SetCursorPos(int X, int Y)'),
-    mouse_event: user32.func('void __stdcall mouse_event(uint32_t dwFlags, int dx, int dy, uint32_t dwData, uintptr_t dwExtraInfo)')
-  };
-} catch {}
-
-let psMouseProc = null;
-let psStderrBuf = '';
-
-function ensureWindowsMouseWorker() {
-  if (psMouseProc && !psMouseProc.killed) return psMouseProc;
-  psStderrBuf = '';
-  const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const psScript = [
-    'try {',
-    '  Add-Type -TypeDefinition @"',
-    '  using System;',
-    '  using System.Runtime.InteropServices;',
-    '  public class NativeMouse {',
-    '    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
-    '    [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);',
-    '    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
-    '    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);',
-    '    public static void Init() {',
-    '      try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { try { SetProcessDPIAware(); } catch {} }',
-    '    }',
-    '    public static void ClickAt(int x, int y, int holdMs) {',
-    '      SetCursorPos(x, y);',
-    '      System.Threading.Thread.Sleep(30);',
-    '      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);',
-    '      System.Threading.Thread.Sleep(holdMs);',
-    '      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);',
-    '    }',
-    '  }',
-    '"@',
-    '  [NativeMouse]::Init()',
-    '  $sr = New-Object System.IO.StreamReader([System.Console]::OpenStandardInput())',
-    '  while (($line = $sr.ReadLine()) -ne $null) {',
-    '    $parts = $line.Split(",")',
-    '    if ($parts.Length -ge 2) {',
-    '      [NativeMouse]::ClickAt([int]$parts[0], [int]$parts[1], 55)',
-    '      [Console]::Out.WriteLine("OK")',
-    '      [Console]::Out.Flush()',
-    '    }',
-    '  }',
-    '} catch {',
-    '  [Console]::Error.WriteLine($_.Exception.ToString())',
-    '  exit 1',
-    '}'
-  ].join('\r\n');
-
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-  psMouseProc = spawn(
-    psExe,
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
-  );
-  psMouseProc.stderr.on('data', (d) => { psStderrBuf += d.toString(); });
-  psMouseProc.on('exit', () => { psMouseProc = null; });
-  return psMouseProc;
-}
-
-async function osClickWindows(physX, physY) {
-  const tx = Math.round(physX);
-  const ty = Math.round(physY);
-
-  if (koffiMouse) {
-    koffiMouse.SetCursorPos(tx, ty);
-    await sleep(30);
-    koffiMouse.mouse_event(0x0002, 0, 0, 0, 0);
-    await sleep(55);
-    koffiMouse.mouse_event(0x0004, 0, 0, 0, 0);
-    return 'koffi';
-  }
-
-  await new Promise((resolve, reject) => {
-    const proc = ensureWindowsMouseWorker();
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error('PowerShell 响应超时: ' + (psStderrBuf || '请确认已安装 koffi')));
-    }, 10000);
-    const onData = (chunk) => {
-      if (chunk.toString().includes('OK')) { cleanup(); resolve(); }
-    };
-    const onExit = (code) => {
-      cleanup();
-      reject(new Error('PowerShell 退出(' + code + '): ' + psStderrBuf));
-    };
-    const onErr = (err) => { cleanup(); reject(err); };
-    const cleanup = () => {
-      clearTimeout(timer);
-      proc.stdout.off('data', onData);
-      proc.off('exit', onExit);
-      proc.off('error', onErr);
-    };
-    proc.stdout.on('data', onData);
-    proc.once('exit', onExit);
-    proc.once('error', onErr);
-    proc.stdin.write(tx + ',' + ty + '\n');
-  });
-  return 'powershell';
-}
-
-ipcMain.handle('native-click', async (_, { mode = 'cdp', target, webContentsId, x, y, appX, appY, button = 'left', clickCount = 1 }) => {
-  try {
-    if (mode === 'os') {
-      if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: '主窗口不可用' };
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      await sleep(50);
-
-      const bounds = mainWindow.getContentBounds();
-      const zoom = mainWindow.webContents.getZoomFactor() || 1;
-      const dipPoint = {
-        x: bounds.x + Math.round(Number(appX) * zoom),
-        y: bounds.y + Math.round(Number(appY) * zoom)
-      };
-      const phys = process.platform === 'win32' ? screen.dipToScreenPoint(dipPoint) : dipPoint;
-      if (process.platform !== 'win32') {
-        return { ok: false, error: '系统级鼠标当前仅支持 Windows，请使用底层CDP注入' };
-      }
-      const engine = await osClickWindows(phys.x, phys.y);
-      return { ok: true, mode: 'os-' + engine, x: phys.x, y: phys.y };
-    }
-
-    let wc = null;
-    if (target === 'webview') {
-      if (typeof webContentsId === 'number') wc = webContents.fromId(webContentsId);
-      if (!wc || wc.isDestroyed()) {
-        wc = webContents.getAllWebContents().find(c => c.getType() === 'webview' && !c.isDestroyed()) || null;
-      }
-    } else {
-      wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
-    }
-    if (!wc || wc.isDestroyed()) return { ok: false, error: '未找到目标 webContents' };
-
-    const tx = Math.round(Number(x));
-    const ty = Math.round(Number(y));
-    if (!Number.isFinite(tx) || !Number.isFinite(ty)) return { ok: false, error: '坐标无效' };
-
-    try { wc.focus(); } catch {}
-
-    try {
-      const dbg = wc.debugger;
-      if (!dbg.isAttached()) dbg.attach('1.3');
-      await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tx, y: ty, pointerType: 'mouse' });
-      await sleep(30);
-      await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: tx, y: ty, button, clickCount, pointerType: 'mouse' });
-      await sleep(55);
-      await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: tx, y: ty, button, clickCount, pointerType: 'mouse' });
-      return { ok: true, mode: 'cdp', x: tx, y: ty };
-    } catch {
-      wc.sendInputEvent({ type: 'mouseMove', x: tx, y: ty });
-      await sleep(25);
-      wc.sendInputEvent({ type: 'mouseDown', x: tx, y: ty, button, clickCount });
-      await sleep(50);
-      wc.sendInputEvent({ type: 'mouseUp', x: tx, y: ty, button, clickCount });
-      return { ok: true, mode: 'sendInputEvent', x: tx, y: ty };
-    }
-  } catch (err) {
-    return { ok: false, error: err.message || String(err) };
-  }
-});
-
 ipcMain.handle('begin-batch', (_, batchId) => {
   batchStates.set(batchId, { hashes: new Set(), usedNames: new Set() });
   return true;
@@ -382,34 +226,53 @@ ipcMain.handle('end-batch', (_, batchId) => {
   return true;
 });
 
+ipcMain.handle('clear-browser-cache', async () => {
+  try {
+    if (browserSession) await browserSession.clearCache();
+  } catch {}
+  return true;
+});
+
+function buildStrategies(target, referer) {
+  const makeFetch = (fn) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 90000);
+    return fn(ctrl.signal).finally(() => clearTimeout(timer));
+  };
+
+  return [
+    () => makeFetch((signal) => browserSession.fetch(target, {
+      signal,
+      headers: {
+        'User-Agent': CLEAN_UA,
+        'Accept': MEDIA_ACCEPT,
+        'Referer': referer || target
+      }
+    })),
+    () => makeFetch((signal) => session.defaultSession.fetch(target, {
+      signal,
+      headers: {
+        'User-Agent': CLEAN_UA,
+        'Accept': MEDIA_ACCEPT
+      },
+      referrerPolicy: 'no-referrer'
+    })),
+    () => makeFetch((signal) => net.fetch(target, {
+      signal,
+      headers: {
+        'User-Agent': CLEAN_UA,
+        'Accept': MEDIA_ACCEPT
+      },
+      bypassCustomProtocolHandlers: true
+    }))
+  ];
+}
+
 async function fetchWithStrategies(target, referer) {
   let host = '';
   try { host = new URL(target).hostname; } catch {}
 
-  const strategies = [
-    () => browserSession.fetch(target, {
-      headers: {
-        'User-Agent': CLEAN_UA,
-        'Accept': IMG_ACCEPT,
-        'Referer': referer || target
-      }
-    }),
-    () => session.defaultSession.fetch(target, {
-      headers: {
-        'User-Agent': CLEAN_UA,
-        'Accept': IMG_ACCEPT
-      },
-      referrerPolicy: 'no-referrer'
-    }),
-    () => net.fetch(target, {
-      headers: {
-        'User-Agent': CLEAN_UA,
-        'Accept': IMG_ACCEPT
-      },
-      bypassCustomProtocolHandlers: true
-    })
-  ];
-
+  const strategies = buildStrategies(target, referer);
   const preferred = host && domainStrategyCache.has(host) ? domainStrategyCache.get(host) : 0;
   const order = [preferred, ...[0, 1, 2].filter(i => i !== preferred)];
 
@@ -427,18 +290,123 @@ async function fetchWithStrategies(target, referer) {
         lastErr = 'Empty body';
         continue;
       }
-      if (mime && mime.includes('text/html')) {
-        lastErr = 'Got HTML instead of image';
+      if (mime && (mime.includes('text/html') || mime.includes('application/json'))) {
+        lastErr = `Got ${mime} instead of media`;
         continue;
       }
       if (host) domainStrategyCache.set(host, idx);
       return { ok: true, buf, mime, finalUrl: target };
     } catch (err) {
-      lastErr = err.message || String(err);
+      lastErr = err.name === 'AbortError' ? 'Timeout 90s' : (err.message || String(err));
     }
   }
   return { ok: false, error: lastErr };
 }
+
+async function streamResponseToTemp(resp, tmpPath) {
+  const md5 = crypto.createHash('md5');
+  let totalBytes = 0;
+  const fh = await fs.promises.open(tmpPath, 'w');
+  try {
+    if (resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length > 0) {
+          const buf = Buffer.from(value);
+          await fh.write(buf);
+          md5.update(buf);
+          totalBytes += buf.length;
+        }
+      }
+    } else {
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length > 0) {
+        await fh.write(buf);
+        md5.update(buf);
+        totalBytes = buf.length;
+      }
+    }
+  } finally {
+    await fh.close();
+  }
+  return { totalBytes, hash: md5.digest('hex') };
+}
+
+// 直接流式下载并写盘（不经过渲染进程 IPC 传递大 Buffer，视频/大图绝不崩溃）
+ipcMain.handle('download-and-save-direct', async (_, { url, fallbackUrl, referer, batchId, dedupMd5, saveDir, subfolder, filename }) => {
+  try {
+    const targetDir = subfolder ? path.join(saveDir, sanitizeName(subfolder, 70)) : saveDir;
+    await fs.promises.mkdir(targetDir, { recursive: true });
+
+    const tryUrls = fallbackUrl && fallbackUrl !== url ? [url, fallbackUrl] : [url];
+    let lastErr = 'Unknown error';
+
+    for (const target of tryUrls) {
+      let host = '';
+      try { host = new URL(target).hostname; } catch {}
+
+      const strategies = buildStrategies(target, referer);
+      const preferred = host && domainStrategyCache.has(host) ? domainStrategyCache.get(host) : 0;
+      const order = [preferred, ...[0, 1, 2].filter(i => i !== preferred)];
+
+      for (const idx of order) {
+        const tmpPath = path.join(targetDir, `.tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+        try {
+          const resp = await strategies[idx]();
+          if (!resp.ok) {
+            lastErr = `HTTP ${resp.status}`;
+            continue;
+          }
+          const mime = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (mime && (mime.includes('text/html') || mime.includes('application/json'))) {
+            lastErr = `Got ${mime} instead of media`;
+            continue;
+          }
+
+          const { totalBytes, hash } = await streamResponseToTemp(resp, tmpPath);
+          if (totalBytes === 0) {
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            lastErr = 'Empty body';
+            continue;
+          }
+
+          if (host) domainStrategyCache.set(host, idx);
+
+          const st = batchId ? getBatchState(batchId) : { hashes: new Set(), usedNames: new Set() };
+          if (dedupMd5 && batchId) {
+            if (st.hashes.has(hash)) {
+              await fs.promises.unlink(tmpPath).catch(() => {});
+              return { ok: true, duplicate: true, hash };
+            }
+            st.hashes.add(hash);
+          }
+
+          const safeBase = sanitizeName(filename, 80);
+          const safeExt = inferExt(resp.url || target, mime).replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+
+          let finalName = `${safeBase}.${safeExt}`;
+          let nameIdx = 1;
+          while (st.usedNames.has(finalName.toLowerCase()) || fs.existsSync(path.join(targetDir, finalName))) {
+            finalName = `${safeBase}_${nameIdx++}.${safeExt}`;
+          }
+          st.usedNames.add(finalName.toLowerCase());
+
+          const fullPath = path.join(targetDir, finalName);
+          await fs.promises.rename(tmpPath, fullPath);
+          return { ok: true, duplicate: false, path: fullPath };
+        } catch (err) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          lastErr = err.name === 'AbortError' ? 'Timeout 90s' : (err.message || String(err));
+        }
+      }
+    }
+    return { ok: false, error: lastErr };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+});
 
 ipcMain.handle('fetch-image-raw', async (_, { url, fallbackUrl, referer, batchId, dedupMd5 }) => {
   const tryUrls = fallbackUrl && fallbackUrl !== url ? [url, fallbackUrl] : [url];
@@ -475,7 +443,7 @@ ipcMain.handle('fetch-image-raw', async (_, { url, fallbackUrl, referer, batchId
 
 ipcMain.handle('save-image-file', async (_, { batchId, buffer, saveDir, subfolder, filename, ext }) => {
   try {
-    const targetDir = subfolder ? path.join(saveDir, sanitizeName(subfolder, 50)) : saveDir;
+    const targetDir = subfolder ? path.join(saveDir, sanitizeName(subfolder, 70)) : saveDir;
     await fs.promises.mkdir(targetDir, { recursive: true });
 
     const st = batchId ? getBatchState(batchId) : { usedNames: new Set() };
