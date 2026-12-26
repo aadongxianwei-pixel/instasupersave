@@ -11,5 +11,6 @@ contextBridge.exposeInMainWorld('api', {
   endBatch: (batchId) => ipcRenderer.invoke('end-batch', batchId),
   fetchImageRaw: (payload) => ipcRenderer.invoke('fetch-image-raw', payload),
   saveImageFile: (payload) => ipcRenderer.invoke('save-image-file', payload),
-  nativeClick: (payload) => ipcRenderer.invoke('native-click', payload)
+  downloadAndSaveDirect: (payload) => ipcRenderer.invoke('download-and-save-direct', payload),
+  clearBrowserCache: () => ipcRenderer.invoke('clear-browser-cache')
 });
