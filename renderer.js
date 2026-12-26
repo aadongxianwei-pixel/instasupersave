@@ -71,6 +71,7 @@ const btnPoolDedupe = document.getElementById('btnPoolDedupe');
 const btnPoolClear = document.getElementById('btnPoolClear');
 const poolScrollStepsEl = document.getElementById('poolScrollSteps');
 const poolWaitSecEl = document.getElementById('poolWaitSec');
+const poolFullScreenshotEl = document.getElementById('poolFullScreenshot');
 const poolClearPerSiteEl = document.getElementById('poolClearPerSite');
 const poolSeqInput = document.getElementById('poolSeqInput');
 
@@ -90,8 +91,9 @@ function savePoolState() {
     localStorage.setItem(POOL_STORE_KEY, JSON.stringify({
       urlsText: poolUrlsInput.value,
       seq: Math.max(1, Number(poolSeqInput.value) || 1),
-      scrollSteps: Number(poolScrollStepsEl.value) || 6,
+      scrollSteps: Number(poolScrollStepsEl.value) || 20,
       waitSec: Number(poolWaitSecEl.value) || 3,
+      fullScreenshot: poolFullScreenshotEl.checked,
       clearPerSite: poolClearPerSiteEl.checked
     }));
   } catch {}
@@ -106,6 +108,7 @@ function loadPoolState() {
       if (saved.seq) poolSeqInput.value = saved.seq;
       if (saved.scrollSteps !== undefined) poolScrollStepsEl.value = saved.scrollSteps;
       if (saved.waitSec !== undefined) poolWaitSecEl.value = saved.waitSec;
+      if (saved.fullScreenshot !== undefined) poolFullScreenshotEl.checked = Boolean(saved.fullScreenshot);
       if (saved.clearPerSite !== undefined) poolClearPerSiteEl.checked = Boolean(saved.clearPerSite);
     }
   } catch {}
@@ -120,6 +123,7 @@ poolUrlsInput.addEventListener('input', savePoolState);
 poolSeqInput.addEventListener('input', savePoolState);
 poolScrollStepsEl.addEventListener('input', savePoolState);
 poolWaitSecEl.addEventListener('input', savePoolState);
+poolFullScreenshotEl.addEventListener('change', savePoolState);
 poolClearPerSiteEl.addEventListener('change', savePoolState);
 
 btnPoolDedupe.addEventListener('click', () => {
@@ -595,6 +599,47 @@ async function scanDomImages(includeBg = false) {
     }
   } catch {}
 }
+
+// 回到页面顶部并截取整页长图
+async function takeFullPageScreenshot(subfolderOverride = null) {
+  try {
+    await webview.executeJavaScript('window.scrollTo(0, 0);').catch(() => {});
+    await wait(450);
+
+    const wcId = webview.getWebContentsId();
+    const curUrl = webview.getURL() || '';
+    const domain = getDomain(curUrl);
+    const title = safePageTitle();
+    const useSubfolder = document.getElementById('chkSubfolder').checked;
+
+    let subfolder = '';
+    if (subfolderOverride !== null) {
+      subfolder = subfolderOverride;
+    } else if (useSubfolder) {
+      subfolder = title && title !== domain ? `${domain} - ${title}`.slice(0, 55) : domain;
+    }
+
+    const res = await window.api.captureFullpageScreenshot({
+      webContentsId: wcId,
+      saveDir,
+      subfolder,
+      filename: `0000_${domain}_整页长截图`
+    });
+    return res;
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+}
+
+document.getElementById('btnFullShot').addEventListener('click', async () => {
+  statusText.textContent = '正在截取整页长图...';
+  const res = await takeFullPageScreenshot(null);
+  if (res && res.ok) {
+    statusText.textContent = `整页长截图已保存：${res.path}`;
+  } else {
+    statusText.textContent = `长截图失败：${(res && res.error) || '未知错误'}`;
+  }
+});
 
 webview.addEventListener('console-message', (e) => {
   const msg = e.message || '';
@@ -1087,7 +1132,7 @@ function clearMediaList() {
   renderCurrentPage();
 }
 
-// ========== 链接总池子全自动逐站提取 + 下载 ==========
+// ========== 链接总池子：先下滑加载整页 -> 下载全部媒体 -> 截取整页长图保存 -> 下一站 ==========
 btnPoolStart.addEventListener('click', async () => {
   if (poolRunning) {
     poolAbort = true;
@@ -1137,37 +1182,54 @@ btnPoolStart.addEventListener('click', async () => {
       if (poolAbort) break;
       await scanDomImages(true);
 
+      // 1. 下滑加载整个页面（直到到达页面底部且高度稳定，或达到最大次数）
       let lastHeight = 0;
       let stall = 0;
       for (let step = 0; step < scrollSteps; step++) {
         if (poolAbort) break;
-        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] ${domain} 滚动 ${step + 1}/${scrollSteps} (已抓 ${imagesMap.size})`;
-        await webview.executeJavaScript(`window.scrollBy(0, ${getScrollStepPx()});`).catch(() => {});
+        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] ${domain} 下滑加载整页 ${step + 1}/${scrollSteps} (已抓 ${imagesMap.size})`;
+        const scrollInfo = await webview.executeJavaScript(`
+          (() => {
+            window.scrollBy(0, ${getScrollStepPx()});
+            const h = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+            const atBottom = (window.scrollY + window.innerHeight) >= (h - 30);
+            return { h, atBottom };
+          })();
+        `).catch(() => ({ h: 0, atBottom: false }));
+
         await wait(getScrollIntervalMs());
         await scanDomImages(false);
-        const h = await webview.executeJavaScript('document.body.scrollHeight').catch(() => 0);
-        if (h === lastHeight) {
+
+        if (scrollInfo.atBottom && scrollInfo.h === lastHeight) {
           stall++;
           if (stall >= 2) break;
         } else {
           stall = 0;
-          lastHeight = h;
+          lastHeight = scrollInfo.h;
         }
       }
 
       if (!poolAbort) {
-        await wait(1500);
+        await wait(1200);
         await scanDomImages(true);
       }
-    }
 
-    if (poolAbort) break;
+      // 2. 下载本页面收集到的全部媒体到 0001_域名 文件夹
+      const targets = getVisibleSorted().filter(i => i.selected);
+      if (targets.length > 0 && !poolAbort) {
+        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在下载 ${folderName} (${targets.length} 个媒体)...`;
+        const dlRes = await downloadBatch(targets, folderName);
+        totalFilesSaved += dlRes.done;
+      }
 
-    const targets = getVisibleSorted().filter(i => i.selected);
-    if (targets.length > 0) {
-      poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在下载 ${folderName} (${targets.length} 个媒体)...`;
-      const dlRes = await downloadBatch(targets, folderName);
-      totalFilesSaved += dlRes.done;
+      // 3. 下载完成后，回顶部并截取整个网页长图一起保存到该文件夹
+      if (!poolAbort && poolFullScreenshotEl.checked) {
+        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在截取整页长图并保存...`;
+        const shotRes = await takeFullPageScreenshot(folderName);
+        if (shotRes && shotRes.ok) {
+          totalFilesSaved += 1;
+        }
+      }
     }
 
     if (poolAbort) break;
@@ -1192,8 +1254,8 @@ btnPoolStart.addEventListener('click', async () => {
   btnPoolStart.textContent = '开始总池自动下载';
   btnPoolStart.className = 'primary';
   poolStatusEl.textContent = poolAbort
-    ? `已暂停！本次完成 ${processedSites} 站（共下载 ${totalFilesSaved} 个），剩余 ${queue.length} 站`
-    : `总池全部完成！共 ${processedSites} 个网站，累计保存 ${totalFilesSaved} 个文件`;
+    ? `已暂停！本次完成 ${processedSites} 站（共保存 ${totalFilesSaved} 个），剩余 ${queue.length} 站`
+    : `总池全部完成！共 ${processedSites} 个网站，累计保存 ${totalFilesSaved} 个文件（含长截图）`;
 });
 
 // ========== 批量 URL 仅滚动抓取 ==========
