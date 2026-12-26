@@ -189,6 +189,7 @@
             <button id="btnInvertSel">反选</button>
             <button id="btnOpenFilter">筛选 &amp; 排序</button>
             <button id="btnScanNow">重新扫描</button>
+            <button id="btnFullShot" title="立即截取当前整个网页长图并保存">长截图</button>
           </div>
         </div>
         <div class="side-row">
@@ -207,10 +208,11 @@
           <div id="poolBody" class="pool-body">
             <textarea id="poolUrlsInput" placeholder="每行粘贴一个官网链接（支持1000+个），完成后自动移出并跑下一个&#10;https://example1.com&#10;https://example2.com"></textarea>
             <div class="pool-ctrl">
-              <label title="每个网站加载后向下滚动次数，触发懒加载图片/动图/视频">滚动 <input id="poolScrollSteps" type="number" min="0" max="100" value="6" /> 次</label>
+              <label title="每个网站加载后最多向下滚动次数（到底部会自动提前停止）">最多滚动 <input id="poolScrollSteps" type="number" min="0" max="100" value="20" /> 次</label>
               <label title="打开网址后先等待几秒">等加载 <input id="poolWaitSec" type="number" min="1" max="30" value="3" /> 秒</label>
+              <label title="每个官网下载完后自动截取整页长图保存到同一文件夹"><input id="poolFullScreenshot" type="checkbox" checked /> 截整页长图</label>
               <label title="每下完一个网站自动清空右侧列表，避免1000站爆内存"><input id="poolClearPerSite" type="checkbox" checked /> 完站清列表</label>
-              <label title="文件夹起始序号，生成 0001_域名">序号 <input id="poolSeqInput" type="number" min="1" max="99999" value="1" style="width:52px;" /></label>
+              <label title="文件夹起始序号，生成 0001_域名">序号 <input id="poolSeqInput" type="number" min="1" max="99999" value="1" style="width:50px;" /></label>
             </div>
             <div class="pool-ctrl">
               <button id="btnPoolStart" class="primary" style="padding:4px 9px;font-size:11px;">开始总池自动下载</button>
@@ -251,7 +253,7 @@
         <div class="frow">
           <label title="同时下载的图片/视频数量，越大越快（建议 10~20）">并发数 <input id="dlConcurrency" type="number" min="1" max="50" value="12" style="width:52px;" /></label>
           <label title="每下完一个后的等待间隔，0 为全速下载；限速网站可调 100~500">间隔(ms) <input id="dlDelayMs" type="number" min="0" max="10000" step="50" value="0" style="width:60px;" /></label>
-          <span class="tip">（图片/动图/视频全支持）</span>
+          <span class="tip">（图片/动图/视频/长截图全支持）</span>
         </div>
         <div class="frow">
           <span>路径:</span>
@@ -261,7 +263,7 @@
         </div>
         <div id="progressWrap" class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
         <div class="status-line">
-          <span id="statusText">就绪（支持图片、动图、视频自动提取与逐站下载）</span>
+          <span id="statusText">就绪（支持图片、动图、视频及整页长截图）</span>
           <button id="btnSaveAll" class="primary">全部保存 (0)</button>
         </div>
       </div>
