@@ -12,6 +12,6 @@ contextBridge.exposeInMainWorld('api', {
   fetchImageRaw: (payload) => ipcRenderer.invoke('fetch-image-raw', payload),
   saveImageFile: (payload) => ipcRenderer.invoke('save-image-file', payload),
   downloadAndSaveDirect: (payload) => ipcRenderer.invoke('download-and-save-direct', payload),
-  captureFullpageScreenshot: (payload) => ipcRenderer.invoke('capture-fullpage-screenshot', payload),
+  captureWebviewSlice: (payload) => ipcRenderer.invoke('capture-webview-slice', payload),
   clearBrowserCache: () => ipcRenderer.invoke('clear-browser-cache')
 });
