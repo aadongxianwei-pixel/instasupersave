@@ -68,12 +68,22 @@
     #sideToggleBtn:hover { background: #4338ca; }
     .splitter.is-collapsed #sideToggleBtn { left: auto; right: 2px; transform: translateY(-50%); border-radius: 8px 0 0 8px; }
 
-    .side-pane { width: 540px; min-width: 220px; max-width: 85vw; min-height: 0; display: flex; flex-direction: column; background: #f9fafb; flex-shrink: 0; }
+    .side-pane { width: 540px; min-width: 240px; max-width: 85vw; min-height: 0; display: flex; flex-direction: column; background: #f9fafb; flex-shrink: 0; }
     .side-pane.collapsed { display: none !important; }
     .side-header { flex-shrink: 0; padding: 7px 10px; background: #fff; border-bottom: 1px solid #e5e7eb; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
     .side-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
     .side-actions { display: flex; gap: 4px; flex-wrap: wrap; }
     #sourceFilter { flex: 1; min-width: 140px; padding: 4px 6px; border: 1px solid #c7d2fe; border-radius: 5px; font-size: 12px; background: #eef2ff; color: #312e81; font-weight: 600; }
+
+    .pool-box { background: #f8fafc; border: 1px solid #dbeafe; border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; }
+    .pool-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pool-title { font-weight: 700; color: #1d4ed8; font-size: 12px; }
+    #poolStatus { font-size: 11px; color: #059669; font-weight: 600; flex: 1; min-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pool-body { display: flex; flex-direction: column; gap: 5px; }
+    .pool-body.hidden { display: none; }
+    #poolUrlsInput { width: 100%; height: 74px; min-height: 44px; max-height: 220px; resize: vertical; padding: 5px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: Consolas, monospace; font-size: 11px; line-height: 1.4; }
+    .pool-ctrl { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; }
+    .pool-ctrl input[type="number"] { width: 48px; padding: 2px 4px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 11px; }
 
     .grid {
       flex: 1;
@@ -100,7 +110,11 @@
     .card-check { position: absolute; top: 5px; left: 5px; width: 15px; height: 15px; cursor: pointer; z-index: 2; }
     .card-badge { position: absolute; top: 5px; right: 5px; background: rgba(17,24,39,.74); color: #fff; font-size: 10px; padding: 1px 4px; border-radius: 3px; z-index: 2; }
     .card-ext { position: absolute; left: 5px; top: 88px; background: rgba(79,70,229,.88); color: #fff; font-size: 9px; padding: 1px 4px; border-radius: 3px; text-transform: uppercase; z-index: 2; }
+    .card-ext.video { background: #dc2626; }
     .card img { width: 100%; height: 112px; object-fit: contain; display: block; background: #f8fafc; cursor: zoom-in; padding: 2px; }
+    .video-thumb { width: 100%; height: 112px; background: #111827; color: #f9fafb; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: zoom-in; position: relative; }
+    .video-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .7; padding: 0; }
+    .video-play { position: relative; z-index: 1; background: rgba(220,38,38,.9); color: #fff; border-radius: 99px; padding: 4px 10px; font-size: 11px; font-weight: 700; }
     .card-name { height: 24px; line-height: 24px; padding: 0 6px; font-size: 11px; color: #374151; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid #f3f4f6; }
     .card-btns { height: 26px; display: flex; border-top: 1px solid #f0f0f0; }
     .card-btns button { flex: 1; border: none; border-radius: 0; font-size: 11px; padding: 0; height: 26px; line-height: 26px; }
@@ -121,16 +135,17 @@
 
     .modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 100; }
     .modal-mask.open { display: flex; }
-    .modal { width: min(520px, 92vw); max-height: 85vh; overflow-y: auto; background: #fff; border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 11px; box-shadow: 0 12px 32px rgba(0,0,0,.25); font-size: 13px; }
+    .modal { width: min(540px, 92vw); max-height: 85vh; overflow-y: auto; background: #fff; border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 11px; box-shadow: 0 12px 32px rgba(0,0,0,.25); font-size: 13px; }
     .modal h3 { font-size: 15px; border-bottom: 1px solid #f0f0f0; padding-bottom: 8px; }
     .field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .field > span.lbl { width: 96px; color: #4b5563; font-size: 12px; }
     .field input[type="number"] { width: 90px; padding: 4px 6px; border: 1px solid #d1d5db; border-radius: 4px; }
     .field input[type="text"], .field select, textarea { flex: 1; min-width: 120px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
-    textarea { min-height: 150px; resize: vertical; font-family: Consolas, monospace; }
+    #batchUrlsInput { min-height: 150px; resize: vertical; font-family: Consolas, monospace; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid #f0f0f0; }
 
     #lightboxImg { max-width: 86vw; max-height: 80vh; background: #fff; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+    #lightboxVideo { max-width: 86vw; max-height: 80vh; background: #000; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
   </style>
 </head>
 <body>
@@ -150,6 +165,8 @@
       <webview id="webview" partition="persist:browser" allowpopups src="https://polar.it/collections/clip-on"></webview>
       <div class="browser-bar">
         <button id="btnAutoScroll" class="primary">自动滚动</button>
+        <button id="btnPickNext" class="pick" title="点击后去点网页上的“下一页 / >”按钮，永久记住">指定翻页按钮</button>
+        <button id="btnClearPickNext" title="清除当前网站的自定义翻页按钮">清除指定</button>
         <label title="每次向下滚动的等待间隔（毫秒），1000ms=1秒">间隔(ms) <input id="scrollIntervalMs" type="number" value="1800" min="100" max="60000" step="100" /></label>
         <label title="每次向下滚动的像素距离">步长(px) <input id="scrollStepPx" type="number" value="750" min="100" max="5000" step="50" /></label>
         <label><input id="chkLoadMore" type="checkbox" checked /> 点“加载更多”</label>
@@ -180,69 +197,28 @@
             <option value="all">全部来源页面</option>
           </select>
         </div>
-        <div class="side-row" style="border-top:1px dashed #e5e7eb; padding-top:6px; gap:4px;">
-          <label style="display:flex;align-items:center;gap:4px;font-weight:600;color:#4f46e5;cursor:pointer;">
-            <input id="chkWatchEnable" type="checkbox" /> 后台监测
-          </label>
-          <span id="watchStatus" style="font-size:11px;color:#6b7280;margin-left:auto;">未开启</span>
-        </div>
-        <div class="side-row" style="gap:4px;">
-          <input id="watchSelectorInput" type="text" placeholder="监测元素 CSS 选择器（可手填或点选）"
-            style="flex:1;min-width:110px;padding:4px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-          <button id="btnPickWatch" class="pick" style="padding:4px 7px;font-size:11px;">点选监测</button>
-          <button id="btnClearWatch" style="padding:4px 7px;font-size:11px;">清除</button>
-        </div>
-        <div class="side-row" style="gap:4px;">
-          <span style="white-space:nowrap;">触发时机:</span>
-          <select id="watchTimingMode" style="padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;">
-            <option value="delay">出现后延迟</option>
-            <option value="loaded">加载完全再点</option>
-          </select>
-          <input id="watchDelayMs" type="number" min="0" max="60000" step="100" value="0" title="出现后或加载完成后的额外延迟(ms)"
-            style="width:56px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-          <span style="font-size:11px;">ms</span>
-          <span style="font-size:11px;margin-left:2px;">点击</span>
-          <input id="watchClickCount" type="number" min="1" max="20" step="1" value="1" title="触发后连续点击次数"
-            style="width:44px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-          <span style="font-size:11px;">次</span>
-          <input id="watchClickGapMs" type="number" min="50" max="10000" step="50" value="250" title="多次点击之间的间隔(ms)"
-            style="width:52px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-          <span style="font-size:11px;">ms间隔</span>
-        </div>
-        <div class="side-row" style="gap:4px;">
-          <span style="white-space:nowrap;">出现后点击:</span>
-          <select id="watchTargetType" style="padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;">
-            <option value="app:native_xy">底层CDP注入：全窗口坐标(后台穿透)</option>
-            <option value="page:native_xy">底层CDP注入：网页坐标(后台穿透)</option>
-            <option value="app:os_xy">系统级真实鼠标：全窗口坐标(100%穿透)</option>
-            <option value="page:os_xy">系统级真实鼠标：网页坐标(100%穿透)</option>
-            <option value="app:xy">全窗口坐标(JS模拟)</option>
-            <option value="page:xy">网页相对坐标(JS模拟)</option>
-            <option value="app:#btnReload">软件：刷新页面</option>
-            <option value="app:#btnAutoScroll">软件：自动滚动/停止</option>
-            <option value="app:#btnScanNow">软件：重新扫描</option>
-            <option value="app:#btnBack">软件：后退</option>
-            <option value="app:#btnClear">软件：清空列表</option>
-            <option value="app:custom">软件：自定义元素</option>
-            <option value="page:custom">网页：其它普通按钮</option>
-          </select>
-          <input id="watchTargetInput" type="text" placeholder="目标选择器"
-            style="flex:1;min-width:80px;padding:4px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;display:none;" />
-          <span id="watchTargetXyWrap" style="display:flex;align-items:center;gap:4px;">
-            X <input id="watchTargetX" type="number" min="0" placeholder="X" style="width:56px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-            Y <input id="watchTargetY" type="number" min="0" placeholder="Y" style="width:56px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-          </span>
-          <button id="btnPickTarget" class="primary" style="padding:4px 7px;font-size:11px;">获取坐标</button>
-          <button id="btnTestWatchClick" class="pick" style="padding:4px 7px;font-size:11px;">立即点击</button>
-        </div>
-        <div class="side-row" style="gap:4px;">
-          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#059669;font-weight:600;">
-            <input id="chkNativeLoop" type="checkbox" /> 定时循环点击
-          </label>
-          <span style="font-size:11px;">间隔</span>
-          <input id="nativeLoopMs" type="number" min="150" max="60000" step="100" value="2000" style="width:58px;padding:3px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;" />
-          <span style="font-size:11px;">ms</span>
-          <span style="font-size:11px;color:#6b7280;margin-left:auto;">底层注入可穿透跨域 iframe</span>
+
+        <div class="pool-box">
+          <div class="pool-head">
+            <span class="pool-title">链接总池子 (<span id="poolCount">0</span>)</span>
+            <span id="poolStatus">粘贴官网链接，逐站自动下载成 0001_域名</span>
+            <button id="btnPoolToggle" style="padding:2px 6px;font-size:11px;">收起</button>
+          </div>
+          <div id="poolBody" class="pool-body">
+            <textarea id="poolUrlsInput" placeholder="每行粘贴一个官网链接（支持1000+个），完成后自动移出并跑下一个&#10;https://example1.com&#10;https://example2.com"></textarea>
+            <div class="pool-ctrl">
+              <label title="每个网站加载后向下滚动次数，触发懒加载图片/动图/视频">滚动 <input id="poolScrollSteps" type="number" min="0" max="100" value="6" /> 次</label>
+              <label title="打开网址后先等待几秒">等加载 <input id="poolWaitSec" type="number" min="1" max="30" value="3" /> 秒</label>
+              <label title="每下完一个网站自动清空右侧列表，避免1000站爆内存"><input id="poolClearPerSite" type="checkbox" checked /> 完站清列表</label>
+              <label title="文件夹起始序号，生成 0001_域名">序号 <input id="poolSeqInput" type="number" min="1" max="99999" value="1" style="width:52px;" /></label>
+            </div>
+            <div class="pool-ctrl">
+              <button id="btnPoolStart" class="primary" style="padding:4px 9px;font-size:11px;">开始总池自动下载</button>
+              <button id="btnPoolDedupe" style="padding:4px 7px;font-size:11px;">链接去重</button>
+              <button id="btnPoolClear" style="padding:4px 7px;font-size:11px;">清空池</button>
+              <span class="tip" style="margin-left:auto;">（大小默认不过滤，点“筛选”自定义）</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -250,7 +226,7 @@
 
       <div class="pager">
         <button id="btnPrevPage">上一页</button>
-        <span id="pageInfo">列表显示：第 1 / 1 页（每页 60 张）</span>
+        <span id="pageInfo">列表显示：第 1 / 1 页（每页 60 条）</span>
         <button id="btnNextPage">下一页</button>
       </div>
 
@@ -258,10 +234,10 @@
         <div class="frow">
           <span>格式:</span>
           <select id="outputFormat">
-            <option value="orig">保留原格式</option>
-            <option value="jpg">转换为 JPG</option>
-            <option value="png">转换为 PNG</option>
-            <option value="webp">转换为 WebP</option>
+            <option value="orig">保留原格式（推荐，保动图/视频）</option>
+            <option value="jpg">静态图转为 JPG</option>
+            <option value="png">静态图转为 PNG</option>
+            <option value="webp">静态图转为 WebP</option>
           </select>
           <label title="JPG/WebP 导出质量（40~100）">质量 <input id="outputQuality" type="number" min="40" max="100" value="92" style="width:54px;" /></label>
           <label><input id="chkDedupMd5" type="checkbox" checked /> MD5去重</label>
@@ -273,9 +249,9 @@
           <span id="renamePreview" class="tip" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
         </div>
         <div class="frow">
-          <label title="同时下载的图片数量，越大越快（建议 12~30）">并发数 <input id="dlConcurrency" type="number" min="1" max="50" value="16" style="width:52px;" /></label>
-          <label title="每下完一张后的等待间隔，0 为全速下载；限速网站可调 100~500">间隔(ms) <input id="dlDelayMs" type="number" min="0" max="10000" step="50" value="0" style="width:60px;" /></label>
-          <span class="tip">（按来源页面分组，绝不混杂）</span>
+          <label title="同时下载的图片/视频数量，越大越快（建议 10~20）">并发数 <input id="dlConcurrency" type="number" min="1" max="50" value="12" style="width:52px;" /></label>
+          <label title="每下完一个后的等待间隔，0 为全速下载；限速网站可调 100~500">间隔(ms) <input id="dlDelayMs" type="number" min="0" max="10000" step="50" value="0" style="width:60px;" /></label>
+          <span class="tip">（图片/动图/视频全支持）</span>
         </div>
         <div class="frow">
           <span>路径:</span>
@@ -285,7 +261,7 @@
         </div>
         <div id="progressWrap" class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
         <div class="status-line">
-          <span id="statusText">就绪（每个页面提取的图片已严格对应分组）</span>
+          <span id="statusText">就绪（支持图片、动图、视频自动提取与逐站下载）</span>
           <button id="btnSaveAll" class="primary">全部保存 (0)</button>
         </div>
       </div>
@@ -294,15 +270,23 @@
 
   <div id="filterModal" class="modal-mask">
     <div class="modal">
-      <h3>筛选与排序</h3>
+      <h3>筛选与排序（默认不过滤大小）</h3>
       <div class="field">
-        <span class="lbl">图片格式：</span>
+        <span class="lbl">图片/动图：</span>
         <label><input type="checkbox" class="f-ext" value="jpg" checked /> JPG</label>
         <label><input type="checkbox" class="f-ext" value="png" checked /> PNG</label>
         <label><input type="checkbox" class="f-ext" value="webp" checked /> WebP</label>
         <label><input type="checkbox" class="f-ext" value="gif" checked /> GIF</label>
         <label><input type="checkbox" class="f-ext" value="svg" checked /> SVG</label>
         <label><input type="checkbox" class="f-ext" value="avif" checked /> AVIF</label>
+      </div>
+      <div class="field">
+        <span class="lbl">视频格式：</span>
+        <label><input type="checkbox" class="f-ext" value="mp4" checked /> MP4</label>
+        <label><input type="checkbox" class="f-ext" value="webm" checked /> WebM</label>
+        <label><input type="checkbox" class="f-ext" value="mov" checked /> MOV</label>
+        <label><input type="checkbox" class="f-ext" value="m4v" checked /> M4V</label>
+        <label><input type="checkbox" class="f-ext" value="ogv" checked /> OGV</label>
       </div>
       <div class="field">
         <span class="lbl">宽度 (px)：</span>
@@ -341,8 +325,8 @@
 
   <div id="batchModal" class="modal-mask">
     <div class="modal">
-      <h3>批量 URL 队列抓取</h3>
-      <div class="tip">每行粘贴一个网页链接。软件会使用当前设置的「间隔(ms)」「步长(px)」依次滚动抓取。</div>
+      <h3>批量 URL 队列抓取（仅滚动嗅探）</h3>
+      <div class="tip">每行粘贴一个网页链接。如果想要全自动逐站加载并下载到 0001_域名 文件夹，请直接使用右侧「链接总池子」。</div>
       <textarea id="batchUrlsInput" placeholder="https://example.com/page-1&#10;https://example.com/page-2"></textarea>
       <div class="field">
         <span class="lbl">单页最多滚动：</span>
@@ -358,7 +342,8 @@
   </div>
 
   <div id="lightbox" class="modal-mask">
-    <img id="lightboxImg" src="" />
+    <img id="lightboxImg" src="" style="display:none;" />
+    <video id="lightboxVideo" src="" controls autoplay style="display:none;"></video>
   </div>
 
   <script src="renderer.js"></script>
@@ -386,7 +371,7 @@
       });
       window.addEventListener('mousemove', (e) => {
         if (!dragging) return;
-        const newW = Math.max(220, Math.min(window.innerWidth - 180, window.innerWidth - e.clientX));
+        const newW = Math.max(240, Math.min(window.innerWidth - 180, window.innerWidth - e.clientX));
         sidePane.style.width = newW + 'px';
       });
       window.addEventListener('mouseup', () => {
