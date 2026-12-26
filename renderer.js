@@ -18,7 +18,11 @@ const btnNextPage = document.getElementById('btnNextPage');
 const sourceFilterEl = document.getElementById('sourceFilter');
 
 const PAGE_SIZE = 60;
-const WATCH_STORE_KEY = 'ipWatchRulesV1';
+const SELECTOR_STORE_KEY = 'ipCustomNextSelectors';
+const POOL_STORE_KEY = 'ipUrlPoolV1';
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv']);
+const ALL_DEFAULT_EXTS = ['jpg', 'png', 'webp', 'gif', 'svg', 'avif', 'mp4', 'webm', 'mov', 'm4v', 'ogv'];
+
 const imagesMap = new Map();
 const renderedKeys = new Set();
 const urlTitleCache = new Map();
@@ -36,149 +40,105 @@ let statsTimer = null;
 let lastPageClickTime = 0;
 let selectedSource = 'all';
 
-let watchRules = {};
+// ========== 翻页按钮自定义 ==========
+let customNextSelectors = {};
 try {
-  watchRules = JSON.parse(localStorage.getItem(WATCH_STORE_KEY) || '{}') || {};
+  customNextSelectors = JSON.parse(localStorage.getItem(SELECTOR_STORE_KEY) || '{}') || {};
 } catch {
-  watchRules = {};
+  customNextSelectors = {};
 }
-
-let watchTimer = null;
-let watchWasVisible = false;
-let watchPending = false;
-let watchCycleId = 0;
-let lastWatchTriggerTime = 0;
-let lastWatchHost = '';
-
-const chkWatchEnable = document.getElementById('chkWatchEnable');
-const watchStatusEl = document.getElementById('watchStatus');
-const watchSelectorInput = document.getElementById('watchSelectorInput');
-const watchTimingMode = document.getElementById('watchTimingMode');
-const watchDelayMs = document.getElementById('watchDelayMs');
-const watchClickCount = document.getElementById('watchClickCount');
-const watchClickGapMs = document.getElementById('watchClickGapMs');
-const watchTargetType = document.getElementById('watchTargetType');
-const watchTargetInput = document.getElementById('watchTargetInput');
-const watchTargetXyWrap = document.getElementById('watchTargetXyWrap');
-const watchTargetX = document.getElementById('watchTargetX');
-const watchTargetY = document.getElementById('watchTargetY');
-const btnPickWatch = document.getElementById('btnPickWatch');
-const btnClearWatch = document.getElementById('btnClearWatch');
-const btnPickTarget = document.getElementById('btnPickTarget');
-const btnTestWatchClick = document.getElementById('btnTestWatchClick');
-const chkNativeLoop = document.getElementById('chkNativeLoop');
-const nativeLoopMs = document.getElementById('nativeLoopMs');
-let nativeLoopTimer = null;
-let nativeLoopBusy = false;
-
-function getCurrentHost(urlStr) {
-  try { return new URL(urlStr || webview.getURL()).hostname; } catch { return ''; }
+function saveCustomSelectors() {
+  try { localStorage.setItem(SELECTOR_STORE_KEY, JSON.stringify(customNextSelectors)); } catch {}
 }
-
-function saveWatchRules() {
-  try { localStorage.setItem(WATCH_STORE_KEY, JSON.stringify(watchRules)); } catch {}
+function getCurrentHost() {
+  try { return new URL(webview.getURL()).hostname; } catch { return ''; }
 }
-
-function syncWatchTargetUi() {
-  const val = watchTargetType.value;
-  const isCustomSel = val === 'app:custom' || val === 'page:custom';
-  const isXyMode = ['page:xy', 'app:xy', 'page:native_xy', 'app:native_xy', 'page:os_xy', 'app:os_xy'].includes(val);
-
-  watchTargetInput.style.display = isCustomSel ? '' : 'none';
-  watchTargetXyWrap.style.display = isXyMode ? 'flex' : 'none';
-  btnPickTarget.style.display = (isCustomSel || isXyMode) ? '' : 'none';
-  btnPickTarget.textContent = isXyMode ? '获取坐标' : '点选目标';
-  watchTargetInput.placeholder = val === 'app:custom'
-    ? '软件内元素选择器 (如 #btnSaveAll)'
-    : '网页普通按钮选择器 (不点监测框)';
-}
-
-function updateWatchStatusText() {
-  if (!chkWatchEnable.checked) {
-    watchStatusEl.textContent = '未开启';
-    watchStatusEl.style.color = '#6b7280';
-    return;
-  }
-  const sel = watchSelectorInput.value.trim();
-  if (!sel) {
-    watchStatusEl.textContent = '请先填写或点选监测元素';
-    watchStatusEl.style.color = '#d97706';
-    return;
-  }
-  watchStatusEl.textContent = '监测中：等待目标出现...';
-  watchStatusEl.style.color = '#059669';
-}
-
-function saveCurrentHostWatchRule() {
+function updatePickStatus() {
   const host = getCurrentHost();
-  if (!host) return;
-  watchRules[host] = {
-    enabled: chkWatchEnable.checked,
-    watchSelector: watchSelectorInput.value.trim(),
-    timingMode: watchTimingMode.value,
-    delayMs: watchDelayMs.value,
-    clickCount: watchClickCount.value,
-    clickGapMs: watchClickGapMs.value,
-    targetType: watchTargetType.value,
-    targetSelector: watchTargetInput.value.trim(),
-    targetX: watchTargetX.value,
-    targetY: watchTargetY.value
-  };
-  saveWatchRules();
-  updateWatchStatusText();
-}
-
-function loadCurrentHostWatchRule(urlStr, forceReload = false) {
-  const host = getCurrentHost(urlStr);
-  if (!host) return;
-  if (!forceReload && host === lastWatchHost) return;
-  lastWatchHost = host;
-
-  const rule = watchRules[host];
-  if (rule) {
-    chkWatchEnable.checked = Boolean(rule.enabled);
-    watchSelectorInput.value = rule.watchSelector || '';
-    watchTimingMode.value = rule.timingMode || 'delay';
-    watchDelayMs.value = rule.delayMs ?? 0;
-    watchClickCount.value = rule.clickCount ?? 1;
-    watchClickGapMs.value = rule.clickGapMs ?? 250;
-    watchTargetType.value = rule.targetType || 'app:native_xy';
-    watchTargetInput.value = rule.targetSelector || '';
-    watchTargetX.value = rule.targetX ?? '';
-    watchTargetY.value = rule.targetY ?? '';
-  } else {
-    chkWatchEnable.checked = false;
-    watchSelectorInput.value = '';
-    watchTimingMode.value = 'delay';
-    watchDelayMs.value = 0;
-    watchClickCount.value = 1;
-    watchClickGapMs.value = 250;
-    watchTargetType.value = 'app:native_xy';
-    watchTargetInput.value = '';
-    watchTargetX.value = '';
-    watchTargetY.value = '';
+  if (host && customNextSelectors[host]) {
+    batchStatus.textContent = `已记住 ${host} 翻页按钮`;
   }
-  syncWatchTargetUi();
-  updateWatchStatusText();
-  restartBackgroundWatch();
 }
 
-function showAppClickRing(x, y) {
-  const wrap = document.createElement('div');
-  wrap.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.22);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.8);`;
-  const dot = document.createElement('div');
-  dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
-  wrap.appendChild(dot);
-  document.body.appendChild(wrap);
-  wrap.animate([
-    { transform: 'translate(-50%,-50%) scale(0.7)', opacity: 1 },
-    { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 }
-  ], { duration: 1400, easing: 'ease-out', fill: 'forwards' });
-  setTimeout(() => wrap.remove(), 1450);
+// ========== 链接总池子 ==========
+const poolUrlsInput = document.getElementById('poolUrlsInput');
+const poolCountEl = document.getElementById('poolCount');
+const poolStatusEl = document.getElementById('poolStatus');
+const poolBodyEl = document.getElementById('poolBody');
+const btnPoolToggle = document.getElementById('btnPoolToggle');
+const btnPoolStart = document.getElementById('btnPoolStart');
+const btnPoolDedupe = document.getElementById('btnPoolDedupe');
+const btnPoolClear = document.getElementById('btnPoolClear');
+const poolScrollStepsEl = document.getElementById('poolScrollSteps');
+const poolWaitSecEl = document.getElementById('poolWaitSec');
+const poolClearPerSiteEl = document.getElementById('poolClearPerSite');
+const poolSeqInput = document.getElementById('poolSeqInput');
+
+let poolRunning = false;
+let poolAbort = false;
+
+function parsePoolLines(rawText) {
+  return String(rawText || '')
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(u => /^https?:\/\//i.test(u) ? u : 'https://' + u);
 }
+
+function savePoolState() {
+  try {
+    localStorage.setItem(POOL_STORE_KEY, JSON.stringify({
+      urlsText: poolUrlsInput.value,
+      seq: Math.max(1, Number(poolSeqInput.value) || 1),
+      scrollSteps: Number(poolScrollStepsEl.value) || 6,
+      waitSec: Number(poolWaitSecEl.value) || 3,
+      clearPerSite: poolClearPerSiteEl.checked
+    }));
+  } catch {}
+  poolCountEl.textContent = parsePoolLines(poolUrlsInput.value).length;
+}
+
+function loadPoolState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(POOL_STORE_KEY) || 'null');
+    if (saved) {
+      if (typeof saved.urlsText === 'string') poolUrlsInput.value = saved.urlsText;
+      if (saved.seq) poolSeqInput.value = saved.seq;
+      if (saved.scrollSteps !== undefined) poolScrollStepsEl.value = saved.scrollSteps;
+      if (saved.waitSec !== undefined) poolWaitSecEl.value = saved.waitSec;
+      if (saved.clearPerSite !== undefined) poolClearPerSiteEl.checked = Boolean(saved.clearPerSite);
+    }
+  } catch {}
+  poolCountEl.textContent = parsePoolLines(poolUrlsInput.value).length;
+}
+
+btnPoolToggle.addEventListener('click', () => {
+  const hidden = poolBodyEl.classList.toggle('hidden');
+  btnPoolToggle.textContent = hidden ? '展开' : '收起';
+});
+poolUrlsInput.addEventListener('input', savePoolState);
+poolSeqInput.addEventListener('input', savePoolState);
+poolScrollStepsEl.addEventListener('input', savePoolState);
+poolWaitSecEl.addEventListener('input', savePoolState);
+poolClearPerSiteEl.addEventListener('change', savePoolState);
+
+btnPoolDedupe.addEventListener('click', () => {
+  const list = Array.from(new Set(parsePoolLines(poolUrlsInput.value)));
+  poolUrlsInput.value = list.join('\n');
+  savePoolState();
+  poolStatusEl.textContent = `已去重，剩余 ${list.length} 条`;
+});
+
+btnPoolClear.addEventListener('click', () => {
+  if (poolRunning) return;
+  poolUrlsInput.value = '';
+  poolSeqInput.value = 1;
+  savePoolState();
+  poolStatusEl.textContent = '已清空链接总池子';
+});
 
 let filterState = {
-  exts: new Set(['jpg', 'png', 'webp', 'gif', 'svg', 'avif']),
+  exts: new Set(ALL_DEFAULT_EXTS),
   minW: 0, maxW: 99999,
   minH: 0, maxH: 99999,
   include: [], exclude: [],
@@ -188,9 +148,9 @@ let filterState = {
 (async () => {
   saveDir = await window.api.getDefaultDir();
   saveDirInput.value = saveDir;
+  loadPoolState();
   updateRenamePreview();
   updateCounters();
-  syncWatchTargetUi();
 })();
 
 function getScrollIntervalMs() {
@@ -205,8 +165,8 @@ function getScrollStepPx() {
 
 function getDlConcurrency() {
   const el = document.getElementById('dlConcurrency');
-  const v = el ? Number(el.value) : 16;
-  return Number.isFinite(v) && v >= 1 ? Math.min(Math.round(v), 50) : 16;
+  const v = el ? Number(el.value) : 12;
+  return Number.isFinite(v) && v >= 1 ? Math.min(Math.round(v), 50) : 12;
 }
 
 function getDlDelayMs() {
@@ -244,8 +204,8 @@ function makeFolderLabel(img) {
   return `${d} - ${t}`.slice(0, 55);
 }
 
-function tryUpgradeUrl(rawUrl) {
-  if (!document.getElementById('chkUpgradeOrig').checked) return rawUrl;
+function tryUpgradeUrl(rawUrl, isVideo = false) {
+  if (isVideo || !document.getElementById('chkUpgradeOrig').checked) return rawUrl;
   try {
     let upgraded = rawUrl.replace(
       /_(\d+x\d*|\d*x\d+|pico|icon|thumb|small|compact|medium|large|grande)(?=\.(jpg|jpeg|png|webp|gif)(\?|$))/i,
@@ -263,22 +223,27 @@ function tryUpgradeUrl(rawUrl) {
 }
 
 function getExt(url, mime = '') {
+  if (mime.includes('mp4')) return 'mp4';
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('quicktime')) return 'mov';
+  if (mime.includes('x-m4v')) return 'm4v';
+  if (mime.includes('video/ogg')) return 'ogv';
   if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg';
   if (mime.includes('png')) return 'png';
   if (mime.includes('webp')) return 'webp';
   if (mime.includes('gif')) return 'gif';
   if (mime.includes('svg')) return 'svg';
   if (mime.includes('avif')) return 'avif';
-  const m = String(url).split('?')[0].match(/\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)/i);
+  const m = String(url).split('?')[0].match(/\.(jpg|jpeg|png|webp|gif|svg|avif|bmp|mp4|webm|mov|m4v|ogv)/i);
   return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
 }
 
 function getBaseFilename(url) {
   try {
-    const seg = new URL(url).pathname.split('/').pop() || 'image';
-    return decodeURIComponent(seg).replace(/\.[^.]+$/, '') || 'image';
+    const seg = new URL(url).pathname.split('/').pop() || 'media';
+    return decodeURIComponent(seg).replace(/\.[^.]+$/, '') || 'media';
   } catch {
-    return 'image';
+    return 'media';
   }
 }
 
@@ -304,8 +269,10 @@ renameTpl.addEventListener('input', updateRenamePreview);
 function matchesFilter(img) {
   if (selectedSource !== 'all' && img.sourceKey !== selectedSource) return false;
   if (!filterState.exts.has(img.ext)) return false;
-  if (img.width > 0 && (img.width < filterState.minW || img.width > filterState.maxW)) return false;
-  if (img.height > 0 && (img.height < filterState.minH || img.height > filterState.maxH)) return false;
+  if (!img.isVideo) {
+    if (img.width > 0 && (img.width < filterState.minW || img.width > filterState.maxW)) return false;
+    if (img.height > 0 && (img.height < filterState.minH || img.height > filterState.maxH)) return false;
+  }
   const hay = (img.filename + ' ' + img.url).toLowerCase();
   if (filterState.include.length && !filterState.include.some(k => hay.includes(k))) return false;
   if (filterState.exclude.length && filterState.exclude.some(k => hay.includes(k))) return false;
@@ -356,18 +323,41 @@ sourceFilterEl.addEventListener('change', () => {
   renderCurrentPage();
 });
 
+function openLightbox(item) {
+  const lb = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lightboxImg');
+  const lbVid = document.getElementById('lightboxVideo');
+  if (item.isVideo) {
+    lbImg.style.display = 'none';
+    lbImg.src = '';
+    lbVid.style.display = 'block';
+    lbVid.src = item.url;
+  } else {
+    lbVid.pause();
+    lbVid.style.display = 'none';
+    lbVid.src = '';
+    lbImg.style.display = 'block';
+    lbImg.src = item.url;
+  }
+  lb.classList.add('open');
+}
+
 function createCardElement(img) {
   const card = document.createElement('div');
   card.className = `card${img.selected ? ' selected' : ''}`;
   card.dataset.key = img.url;
-  const dim = img.width && img.height ? `${img.width}x${img.height}` : '...';
-  const tip = `来源: ${makeFolderLabel(img)}\n页面: ${img.sourceUrl || img.referer}\n图片: ${img.url}`;
+  const dim = img.width && img.height ? `${img.width}x${img.height}` : (img.isVideo ? '视频' : '...');
+  const tip = `来源: ${makeFolderLabel(img)}\n页面: ${img.sourceUrl || img.referer}\n地址: ${img.url}`;
+  const posterHtml = img.poster ? `<img src="${img.poster}" loading="lazy" />` : '';
+  const mediaHtml = img.isVideo
+    ? `<div class="video-thumb" title="${tip.replace(/"/g, '&quot;')}">${posterHtml}<span class="video-play">▶ 点击预览视频</span></div>`
+    : `<img src="${img.fallbackUrl}" loading="lazy" title="${tip.replace(/"/g, '&quot;')}" />`;
 
   card.innerHTML = `
     <input type="checkbox" class="card-check" ${img.selected ? 'checked' : ''} />
     <span class="card-badge">${dim}</span>
-    <span class="card-ext">${img.ext}</span>
-    <img src="${img.fallbackUrl}" loading="lazy" title="${tip.replace(/"/g, '&quot;')}" />
+    <span class="card-ext${img.isVideo ? ' video' : ''}">${img.ext}</span>
+    ${mediaHtml}
     <div class="card-name" title="${tip.replace(/"/g, '&quot;')}">${img.filename}</div>
     <div class="card-btns">
       <button class="btn-save-one">保存</button>
@@ -381,23 +371,24 @@ function createCardElement(img) {
     updateCounters();
   });
 
-  const elImg = card.querySelector('img');
   const badge = card.querySelector('.card-badge');
-  elImg.addEventListener('load', () => {
-    if (!img.width && elImg.naturalWidth) {
-      img.width = elImg.naturalWidth;
-      img.height = elImg.naturalHeight;
-      badge.textContent = `${img.width}x${img.height}`;
-    }
-  });
-  elImg.addEventListener('click', () => {
-    document.getElementById('lightboxImg').src = img.url;
-    document.getElementById('lightbox').classList.add('open');
-  });
+  if (img.isVideo) {
+    card.querySelector('.video-thumb').addEventListener('click', () => openLightbox(img));
+  } else {
+    const elImg = card.querySelector('img');
+    elImg.addEventListener('load', () => {
+      if (!img.width && elImg.naturalWidth) {
+        img.width = elImg.naturalWidth;
+        img.height = elImg.naturalHeight;
+        badge.textContent = `${img.width}x${img.height}`;
+      }
+    });
+    elImg.addEventListener('click', () => openLightbox(img));
+  }
 
   card.querySelector('.btn-copy-one').addEventListener('click', async () => {
     await window.api.copyText(img.url);
-    statusText.textContent = '已复制图片链接';
+    statusText.textContent = '已复制媒体链接';
   });
 
   card.querySelector('.btn-save-one').addEventListener('click', () => downloadBatch([img]));
@@ -417,7 +408,7 @@ function updateCounters() {
     btnSaveAll.textContent = `全部保存 (${selectedCount})`;
     btnSaveAll.className = 'primary';
   }
-  pageInfo.textContent = `列表显示：第 ${currentPage} / ${totalPages} 页（每页 ${PAGE_SIZE} 张）`;
+  pageInfo.textContent = `列表显示：第 ${currentPage} / ${totalPages} 页（每页 ${PAGE_SIZE} 条）`;
   btnPrevPage.disabled = currentPage <= 1;
   btnNextPage.disabled = currentPage >= totalPages;
 }
@@ -452,8 +443,13 @@ function renderCurrentPage() {
 
 function addImage(raw, fromDom = false) {
   if (!raw || !raw.url || !/^https?:\/\//i.test(raw.url)) return;
+  const cleanPath = raw.url.split('?')[0].toLowerCase();
+  if (/\.(m3u8|mpd|m4s|ts)$/i.test(cleanPath)) return;
+
+  const extGuess = getExt(raw.url, raw.mime || '');
+  const isVideo = raw.mediaType === 'video' || VIDEO_EXTS.has(extGuess) || (raw.mime || '').includes('video/');
   const fallbackUrl = raw.url;
-  const key = tryUpgradeUrl(fallbackUrl);
+  const key = tryUpgradeUrl(fallbackUrl, isVideo);
 
   const refUrl = cleanPageUrl(raw.referer || webview.getURL() || '');
   const domain = getDomain(refUrl);
@@ -477,6 +473,7 @@ function addImage(raw, fromDom = false) {
     if (raw.width > ex.width) ex.width = raw.width;
     if (raw.height > ex.height) ex.height = raw.height;
     if (raw.mime && !ex.mime) ex.mime = raw.mime;
+    if (raw.poster && !ex.poster) ex.poster = raw.poster;
 
     if (fromDom && !ex.fromDom) {
       ex.fromDom = true;
@@ -500,7 +497,9 @@ function addImage(raw, fromDom = false) {
     url: key,
     fallbackUrl,
     mime: raw.mime || '',
-    ext: getExt(key, raw.mime || ''),
+    ext: extGuess,
+    isVideo,
+    poster: raw.poster || '',
     width: raw.width || 0,
     height: raw.height || 0,
     filename: getBaseFilename(key),
@@ -547,12 +546,31 @@ async function scanDomImages(includeBg = false) {
             || img.getAttribute('data-original')
             || img.src;
           const u = toAbs(raw);
-          if (u && u.startsWith('http')) out.push({ url: u, width: img.naturalWidth || 0, height: img.naturalHeight || 0 });
+          if (u && u.startsWith('http')) {
+            out.push({ url: u, width: img.naturalWidth || 0, height: img.naturalHeight || 0, mediaType: 'image' });
+          }
         });
 
         document.querySelectorAll('picture source[srcset]').forEach(s => {
           const u = toAbs(bestSrcset(s.getAttribute('srcset')));
-          if (u && u.startsWith('http')) out.push({ url: u, width: 0, height: 0 });
+          if (u && u.startsWith('http')) out.push({ url: u, width: 0, height: 0, mediaType: 'image' });
+        });
+
+        document.querySelectorAll('video').forEach(v => {
+          const poster = toAbs(v.getAttribute('poster') || '');
+          const vu = toAbs(v.currentSrc || v.getAttribute('src') || v.getAttribute('data-src') || '');
+          if (vu && vu.startsWith('http')) {
+            out.push({ url: vu, width: v.videoWidth || 0, height: v.videoHeight || 0, mediaType: 'video', poster });
+          }
+          if (poster && poster.startsWith('http')) {
+            out.push({ url: poster, width: 0, height: 0, mediaType: 'image' });
+          }
+          v.querySelectorAll('source').forEach(s => {
+            const su = toAbs(s.getAttribute('src') || s.getAttribute('data-src') || '');
+            if (su && su.startsWith('http')) {
+              out.push({ url: su, width: v.videoWidth || 0, height: v.videoHeight || 0, mediaType: 'video', mime: s.type || '', poster });
+            }
+          });
         });
 
         if (${includeBg ? 'true' : 'false'}) {
@@ -563,7 +581,7 @@ async function scanDomImages(includeBg = false) {
               const m = bg.match(/url\\(["']?([^"')]+)["']?\\)/);
               if (m && m[1]) {
                 const u = toAbs(m[1]);
-                if (u && u.startsWith('http')) out.push({ url: u, width: 0, height: 0 });
+                if (u && u.startsWith('http')) out.push({ url: u, width: 0, height: 0, mediaType: 'image' });
               }
             }
           }
@@ -578,40 +596,44 @@ async function scanDomImages(includeBg = false) {
   } catch {}
 }
 
-async function injectWebviewPicker(pickMode) {
-  let tipText = '请点击网页上要【后台监测】的元素（按 Esc 取消）';
-  if (pickMode === 'target') {
-    tipText = '请点击网页上出现后要【联动点击】的普通按钮（按 Esc 取消）';
-  } else if (pickMode === 'page_xy') {
-    tipText = '请在左侧网页上点击要记录的坐标位置（实时显示 X/Y，按 Esc 取消）';
+webview.addEventListener('console-message', (e) => {
+  const msg = e.message || '';
+  if (msg.startsWith('__IP_PICKED__:')) {
+    try {
+      const data = JSON.parse(msg.slice('__IP_PICKED__:'.length));
+      if (data && data.host && data.selector) {
+        customNextSelectors[data.host] = data.selector;
+        saveCustomSelectors();
+        batchStatus.textContent = `已记住 ${data.host} 翻页按钮`;
+        statusText.textContent = `已记住翻页按钮：${data.selector}`;
+      }
+    } catch {}
+  } else if (msg === '__IP_PICK_CANCEL__') {
+    batchStatus.textContent = '已取消选择翻页按钮';
   }
+});
 
-  watchStatusEl.textContent = tipText;
-  watchStatusEl.style.color = '#d97706';
+document.getElementById('btnPickNext').addEventListener('click', async () => {
+  stopAutoScroll();
+  batchStatus.textContent = '请点击左侧网页上的“下一页 / >”（按 Esc 取消）';
   try {
     await webview.executeJavaScript(`
       (() => {
         if (window.__ipPickerCleanup) window.__ipPickerCleanup();
         let hovered = null, prevOutline = '';
-        const pickMode = ${JSON.stringify(pickMode)};
         const toast = document.createElement('div');
-        toast.textContent = ${JSON.stringify(tipText)};
-        toast.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;';
+        toast.textContent = '请点击网页上的“下一页 / >”按钮（按 Esc 取消）';
+        toast.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#059669;color:#fff;padding:10px 20px;border-radius:8px;font-size:14px;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.3);';
         document.body.appendChild(toast);
 
         const buildSelector = (el) => {
-          const target = pickMode === 'target' ? (el.closest('a, button, [role="button"]') || el) : el;
+          const target = el.closest('a, button, [role="button"]') || el;
           if (target.id) return '#' + CSS.escape(target.id);
-          const testId = target.getAttribute('data-testid');
-          if (testId) return '[data-testid="' + CSS.escape(testId) + '"]';
+          if (target.getAttribute('rel') === 'next') return target.tagName.toLowerCase() + '[rel="next"]';
           const aria = target.getAttribute('aria-label');
           if (aria) return target.tagName.toLowerCase() + '[aria-label="' + CSS.escape(aria) + '"]';
-          if (target.tagName === 'IFRAME' && target.getAttribute('src')) {
-            try {
-              const u = new URL(target.src, location.href);
-              return 'iframe[src*="' + CSS.escape(u.hostname) + '"]';
-            } catch {}
-          }
+          const testId = target.getAttribute('data-testid');
+          if (testId) return '[data-testid="' + CSS.escape(testId) + '"]';
           const parts = [];
           let cur = target, depth = 0;
           while (cur && cur.nodeType === 1 && cur !== document.body && depth < 6) {
@@ -633,7 +655,6 @@ async function injectWebviewPicker(pickMode) {
         const cleanup = () => {
           if (hovered) hovered.style.outline = prevOutline;
           toast.remove();
-          document.removeEventListener('mousemove', onMove, true);
           document.removeEventListener('mouseover', onOver, true);
           document.removeEventListener('click', onClick, true);
           document.removeEventListener('keydown', onKey, true);
@@ -641,13 +662,7 @@ async function injectWebviewPicker(pickMode) {
         };
         window.__ipPickerCleanup = cleanup;
 
-        const onMove = (ev) => {
-          if (pickMode === 'page_xy') {
-            toast.textContent = '当前网页坐标 X: ' + Math.round(ev.clientX) + ' , Y: ' + Math.round(ev.clientY) + ' （点击确定，Esc 取消）';
-          }
-        };
         const onOver = (ev) => {
-          if (pickMode === 'page_xy') return;
           if (hovered) hovered.style.outline = prevOutline;
           hovered = ev.target;
           prevOutline = hovered.style.outline;
@@ -662,559 +677,43 @@ async function injectWebviewPicker(pickMode) {
         const onClick = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          const x = Math.round(ev.clientX);
-          const y = Math.round(ev.clientY);
-          const sel = pickMode === 'page_xy' ? '' : buildSelector(ev.target);
+          const sel = buildSelector(ev.target);
           cleanup();
-          console.log('__IP_PICKED__:' + JSON.stringify({ mode: pickMode, host: location.hostname, selector: sel, x, y }));
+          console.log('__IP_PICKED__:' + JSON.stringify({ host: location.hostname, selector: sel }));
+          const ok = document.createElement('div');
+          ok.textContent = '已记住该网站翻页按钮！点“自动滚动”即可自动翻页';
+          ok.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#059669;color:#fff;padding:10px 20px;border-radius:8px;font-size:14px;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.3);';
+          document.body.appendChild(ok);
+          setTimeout(() => ok.remove(), 2600);
         };
 
-        document.addEventListener('mousemove', onMove, true);
         document.addEventListener('mouseover', onOver, true);
         document.addEventListener('click', onClick, true);
         document.addEventListener('keydown', onKey, true);
       })();
     `);
   } catch {
-    watchStatusEl.textContent = '请先等待左侧网页加载完成';
-    watchStatusEl.style.color = '#dc2626';
-  }
-}
-
-function startAppPicker(isXyMode) {
-  let hovered = null, prevOutline = '';
-  let overlay = null, tipBanner = null;
-
-  if (isXyMode) {
-    webview.style.pointerEvents = 'none';
-    overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483645;cursor:crosshair;background:rgba(79,70,229,0.03);';
-    tipBanner = document.createElement('div');
-    tipBanner.textContent = '全窗口取点模式：请移动并点击窗口任意位置（含左侧网页，Esc 取消）';
-    tipBanner.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#4f46e5;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;';
-    document.body.appendChild(overlay);
-    document.body.appendChild(tipBanner);
-    watchStatusEl.textContent = '请在窗口任意位置点击获取坐标（Esc 取消）';
-  } else {
-    watchStatusEl.textContent = '请在软件界面点击一个按钮或元素（按 Esc 取消）';
-  }
-  watchStatusEl.style.color = '#d97706';
-
-  const buildAppSelector = (el) => {
-    const target = el.closest('button, a, input, select, [id]') || el;
-    if (target.id) return '#' + CSS.escape(target.id);
-    const parts = [];
-    let cur = target, depth = 0;
-    while (cur && cur.nodeType === 1 && cur !== document.body && depth < 5) {
-      if (cur.id) { parts.unshift('#' + CSS.escape(cur.id)); break; }
-      const tag = cur.tagName.toLowerCase();
-      const parent = cur.parentElement;
-      if (parent) {
-        const same = Array.from(parent.children).filter(c => c.tagName === cur.tagName);
-        parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(cur) + 1})` : tag);
-      } else {
-        parts.unshift(tag);
-      }
-      cur = parent;
-      depth++;
-    }
-    return parts.join(' > ');
-  };
-
-  const cleanup = () => {
-    if (hovered) hovered.style.outline = prevOutline;
-    if (overlay) overlay.remove();
-    if (tipBanner) tipBanner.remove();
-    webview.style.pointerEvents = '';
-    document.removeEventListener('mousemove', onMove, true);
-    document.removeEventListener('mouseover', onOver, true);
-    document.removeEventListener('click', onClick, true);
-    document.removeEventListener('keydown', onKey, true);
-  };
-  const onMove = (ev) => {
-    if (isXyMode && tipBanner) {
-      const x = Math.round(ev.clientX);
-      const y = Math.round(ev.clientY);
-      tipBanner.textContent = `全窗口坐标 X: ${x} , Y: ${y}（点击确定，Esc 取消）`;
-      watchStatusEl.textContent = `窗口坐标 X: ${x}, Y: ${y}`;
-    }
-  };
-  const onOver = (ev) => {
-    if (isXyMode || ev.target === webview) return;
-    if (hovered) hovered.style.outline = prevOutline;
-    hovered = ev.target;
-    prevOutline = hovered.style.outline;
-    hovered.style.outline = '2px solid #ef4444';
-  };
-  const onKey = (ev) => {
-    if (ev.key === 'Escape') {
-      cleanup();
-      updateWatchStatusText();
-    }
-  };
-  const onClick = (ev) => {
-    if (!isXyMode && ev.target === webview) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    const x = Math.round(ev.clientX);
-    const y = Math.round(ev.clientY);
-    const sel = isXyMode ? '' : buildAppSelector(ev.target);
-    cleanup();
-    if (isXyMode) {
-      watchTargetX.value = x;
-      watchTargetY.value = y;
-      showAppClickRing(x, y);
-      statusText.textContent = `已获取全窗口坐标：X=${x}, Y=${y}`;
-    } else {
-      watchTargetInput.value = sel;
-      statusText.textContent = `已记录选择器：${sel}`;
-    }
-    saveCurrentHostWatchRule();
-    restartBackgroundWatch();
-  };
-
-  setTimeout(() => {
-    document.addEventListener('mousemove', onMove, true);
-    document.addEventListener('mouseover', onOver, true);
-    document.addEventListener('click', onClick, true);
-    document.addEventListener('keydown', onKey, true);
-  }, 0);
-}
-
-webview.addEventListener('console-message', (e) => {
-  const msg = e.message || '';
-  if (msg.startsWith('__IP_PICKED__:')) {
-    try {
-      const data = JSON.parse(msg.slice('__IP_PICKED__:'.length));
-      if (!data) return;
-      if (data.mode === 'watch' && data.selector) {
-        watchSelectorInput.value = data.selector;
-        statusText.textContent = `已记录监测选择器：${data.selector}`;
-      } else if (data.mode === 'target' && data.selector) {
-        watchTargetInput.value = data.selector;
-        statusText.textContent = `已记录目标选择器：${data.selector}`;
-      } else if (data.mode === 'page_xy') {
-        watchTargetX.value = data.x;
-        watchTargetY.value = data.y;
-        statusText.textContent = `已获取网页坐标：X=${data.x}, Y=${data.y}`;
-      }
-      saveCurrentHostWatchRule();
-      restartBackgroundWatch();
-    } catch {}
-  } else if (msg === '__IP_PICK_CANCEL__') {
-    updateWatchStatusText();
+    batchStatus.textContent = '请先等待左侧网页加载完成';
   }
 });
 
-btnPickWatch.addEventListener('click', () => injectWebviewPicker('watch'));
-btnClearWatch.addEventListener('click', () => {
-  watchSelectorInput.value = '';
-  watchTargetInput.value = '';
-  watchTargetX.value = '';
-  watchTargetY.value = '';
-  watchDelayMs.value = 0;
-  watchClickCount.value = 1;
-  watchClickGapMs.value = 250;
-  chkWatchEnable.checked = false;
+document.getElementById('btnClearPickNext').addEventListener('click', () => {
   const host = getCurrentHost();
-  if (host && watchRules[host]) {
-    delete watchRules[host];
-    saveWatchRules();
-  }
-  restartBackgroundWatch();
-  updateWatchStatusText();
-});
-btnPickTarget.addEventListener('click', () => {
-  const val = watchTargetType.value;
-  if (val === 'app:custom') {
-    startAppPicker(false);
-  } else if (val === 'app:xy' || val === 'app:native_xy' || val === 'app:os_xy') {
-    startAppPicker(true);
-  } else if (val === 'page:custom') {
-    injectWebviewPicker('target');
-  } else if (val === 'page:xy' || val === 'page:native_xy' || val === 'page:os_xy') {
-    injectWebviewPicker('page_xy');
+  if (host && customNextSelectors[host]) {
+    delete customNextSelectors[host];
+    saveCustomSelectors();
+    batchStatus.textContent = `已清除 ${host} 的自定义按钮`;
+  } else {
+    batchStatus.textContent = '当前网站没有指定翻页按钮';
   }
 });
-
-chkWatchEnable.addEventListener('change', () => {
-  saveCurrentHostWatchRule();
-  restartBackgroundWatch();
-});
-watchSelectorInput.addEventListener('input', () => {
-  saveCurrentHostWatchRule();
-  watchWasVisible = false;
-  restartBackgroundWatch();
-});
-watchTimingMode.addEventListener('change', saveCurrentHostWatchRule);
-watchDelayMs.addEventListener('input', saveCurrentHostWatchRule);
-watchClickCount.addEventListener('input', saveCurrentHostWatchRule);
-watchClickGapMs.addEventListener('input', saveCurrentHostWatchRule);
-watchTargetType.addEventListener('change', () => {
-  syncWatchTargetUi();
-  saveCurrentHostWatchRule();
-});
-watchTargetInput.addEventListener('input', saveCurrentHostWatchRule);
-watchTargetX.addEventListener('input', saveCurrentHostWatchRule);
-watchTargetY.addEventListener('input', saveCurrentHostWatchRule);
-
-async function clickInWebviewAt(wx, wy) {
-  try {
-    return await webview.executeJavaScript(`
-      (() => {
-        try {
-          const showRing = (rx, ry) => {
-            const wrap = document.createElement('div');
-            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.22);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.8);';
-            const dot = document.createElement('div');
-            dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
-            wrap.appendChild(dot);
-            document.body.appendChild(wrap);
-            wrap.animate([
-              { transform: 'translate(-50%,-50%) scale(0.7)', opacity: 1 },
-              { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 }
-            ], { duration: 1400, easing: 'ease-out', fill: 'forwards' });
-            setTimeout(() => wrap.remove(), 1450);
-          };
-          showRing(${wx}, ${wy});
-
-          let el = document.elementFromPoint(${wx}, ${wy});
-          while (el && el.shadowRoot) {
-            const inner = el.shadowRoot.elementFromPoint(${wx}, ${wy});
-            if (!inner || inner === el) break;
-            el = inner;
-          }
-          if (!el || el.disabled) return 'none';
-          const target = el.closest('a, button, input, textarea, select, label, [role="button"]') || el;
-          const opts = { bubbles: true, cancelable: true, view: window, clientX: ${wx}, clientY: ${wy} };
-          try { target.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
-          try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
-          try { if (typeof target.focus === 'function') target.focus(); } catch {}
-          try { target.dispatchEvent(new FocusEvent('focus', { bubbles: false })); } catch {}
-          try { target.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); } catch {}
-          try { target.dispatchEvent(new PointerEvent('pointerup', opts)); } catch {}
-          try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
-          try { target.dispatchEvent(new MouseEvent('click', opts)); } catch {}
-          try { target.click(); } catch {}
-          return target.tagName ? target.tagName.toLowerCase() : 'el';
-        } catch { return false; }
-      })();
-    `);
-  } catch {
-    return false;
-  }
-}
-
-async function triggerWatchAction(stepIndex = 1, totalSteps = 1) {
-  const modeVal = watchTargetType.value;
-  const stepTag = totalSteps > 1 ? ` [${stepIndex}/${totalSteps}]` : '';
-  const getWebviewIdSafe = () => { try { return webview.getWebContentsId(); } catch { return null; } };
-  const checkXyInput = () => {
-    if (watchTargetX.value.trim() === '' || watchTargetY.value.trim() === '') {
-      watchStatusEl.textContent = '请先获取或填写 X / Y 坐标';
-      watchStatusEl.style.color = '#dc2626';
-      return false;
-    }
-    return true;
-  };
-
-  if (modeVal === 'app:os_xy' || modeVal === 'page:os_xy') {
-    if (!checkXyInput()) return;
-    const rawX = Number(watchTargetX.value), rawY = Number(watchTargetY.value);
-    if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
-    const wvRect = webview.getBoundingClientRect();
-    const appX = modeVal === 'page:os_xy' ? Math.round(wvRect.left + rawX) : Math.round(rawX);
-    const appY = modeVal === 'page:os_xy' ? Math.round(wvRect.top + rawY) : Math.round(rawY);
-    showAppClickRing(appX, appY);
-    const res = await window.api.nativeClick({ mode: 'os', appX, appY });
-    watchStatusEl.textContent = res && res.ok ? `${res.mode}(${res.x},${res.y})${stepTag} (${new Date().toLocaleTimeString()})` : `系统点击失败: ${res && res.error}`;
-    watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
-    return;
-  }
-
-  if (modeVal === 'app:native_xy') {
-    if (!checkXyInput()) return;
-    const x = Number(watchTargetX.value), y = Number(watchTargetY.value);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    showAppClickRing(x, y);
-    const wvRect = webview.getBoundingClientRect();
-    const inWv = x >= wvRect.left && x <= wvRect.right && y >= wvRect.top && y <= wvRect.bottom;
-    const res = inWv
-      ? await window.api.nativeClick({ mode: 'cdp', target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x - wvRect.left), y: Math.round(y - wvRect.top) })
-      : await window.api.nativeClick({ mode: 'cdp', target: 'main', x: Math.round(x), y: Math.round(y) });
-    watchStatusEl.textContent = res && res.ok ? `${res.mode || 'CDP'}注入(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `注入失败: ${res && res.error}`;
-    watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
-    return;
-  }
-
-  if (modeVal === 'page:native_xy') {
-    if (!checkXyInput()) return;
-    const x = Number(watchTargetX.value), y = Number(watchTargetY.value);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const wvRect = webview.getBoundingClientRect();
-    showAppClickRing(Math.round(wvRect.left + x), Math.round(wvRect.top + y));
-    const res = await window.api.nativeClick({ mode: 'cdp', target: 'webview', webContentsId: getWebviewIdSafe(), x: Math.round(x), y: Math.round(y) });
-    watchStatusEl.textContent = res && res.ok ? `${res.mode || 'CDP'}网页(${x},${y})${stepTag} (${new Date().toLocaleTimeString()})` : `注入失败: ${res && res.error}`;
-    watchStatusEl.style.color = res && res.ok ? '#059669' : '#dc2626';
-    return;
-  }
-
-  if (modeVal === 'app:xy') {
-    const x = Number(watchTargetX.value);
-    const y = Number(watchTargetY.value);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-
-    showAppClickRing(x, y);
-
-    const wvRect = webview.getBoundingClientRect();
-    const insideWebview = x >= wvRect.left && x <= wvRect.right && y >= wvRect.top && y <= wvRect.bottom;
-
-    if (insideWebview) {
-      const wx = Math.round(x - wvRect.left);
-      const wy = Math.round(y - wvRect.top);
-      try { webview.focus(); } catch {}
-      const tag = await clickInWebviewAt(wx, wy);
-      watchStatusEl.textContent = `已点击窗口(${x},${y})→网页<${tag || 'el'}>${stepTag} (${new Date().toLocaleTimeString()})`;
-      watchStatusEl.style.color = '#059669';
-      return;
-    }
-
-    let el = document.elementFromPoint(x, y);
-    while (el && el.shadowRoot) {
-      const inner = el.shadowRoot.elementFromPoint(x, y);
-      if (!inner || inner === el) break;
-      el = inner;
-    }
-    if (el && el !== webview) {
-      const clickable = el.closest('button, a, input, textarea, select, label, [role="button"]') || el;
-      if (!clickable.disabled) {
-        const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
-        try { clickable.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
-        try { clickable.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
-        try { if (typeof clickable.focus === 'function') clickable.focus(); } catch {}
-        try { clickable.dispatchEvent(new FocusEvent('focus', { bubbles: false })); } catch {}
-        try { clickable.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); } catch {}
-        try { clickable.dispatchEvent(new PointerEvent('pointerup', opts)); } catch {}
-        try { clickable.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
-        try { clickable.dispatchEvent(new MouseEvent('click', opts)); } catch {}
-        try { clickable.click(); } catch {}
-      }
-    }
-    watchStatusEl.textContent = `已点击窗口(${x},${y})最顶层${stepTag} (${new Date().toLocaleTimeString()})`;
-    watchStatusEl.style.color = '#059669';
-    return;
-  }
-
-  if (modeVal === 'page:xy') {
-    const x = Number(watchTargetX.value);
-    const y = Number(watchTargetY.value);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    try { webview.focus(); } catch {}
-    const clickedTag = await clickInWebviewAt(x, y);
-    if (clickedTag) {
-      watchStatusEl.textContent = `已点击网页(${x},${y})最顶层 <${clickedTag}>${stepTag} (${new Date().toLocaleTimeString()})`;
-      watchStatusEl.style.color = '#059669';
-    }
-    return;
-  }
-
-  if (modeVal.startsWith('app:')) {
-    const appSel = modeVal === 'app:custom'
-      ? watchTargetInput.value.trim()
-      : modeVal.slice(4);
-    if (!appSel) return;
-    try {
-      const btn = document.querySelector(appSel);
-      if (btn && !btn.disabled) {
-        const r = btn.getBoundingClientRect();
-        showAppClickRing(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
-        try { if (typeof btn.focus === 'function') btn.focus(); } catch {}
-        btn.click();
-        watchStatusEl.textContent = `已触发软件点击${stepTag} (${new Date().toLocaleTimeString()})`;
-        watchStatusEl.style.color = '#059669';
-      }
-    } catch {}
-    return;
-  }
-
-  if (modeVal === 'page:custom') {
-    const pageSel = watchTargetInput.value.trim();
-    const watchSel = watchSelectorInput.value.trim();
-    if (!pageSel || pageSel === watchSel) return;
-    try {
-      try { webview.focus(); } catch {}
-      const ok = await webview.executeJavaScript(`
-        (() => {
-          try {
-            const el = document.querySelector(${JSON.stringify(pageSel)});
-            if (!el || el.disabled) return false;
-            const r = el.getBoundingClientRect();
-            const st = getComputedStyle(el);
-            if (r.width < 4 || r.height < 4 || st.display === 'none' || st.visibility === 'hidden') return false;
-            const rx = Math.round(r.left + r.width / 2);
-            const ry = Math.round(r.top + r.height / 2);
-            const wrap = document.createElement('div');
-            wrap.style.cssText = 'position:fixed;left:' + rx + 'px;top:' + ry + 'px;width:36px;height:36px;border:3px solid #ef4444;border-radius:50%;background:rgba(239,68,68,.22);transform:translate(-50%,-50%);pointer-events:none;z-index:2147483647;box-shadow:0 0 10px rgba(239,68,68,.8);';
-            const dot = document.createElement('div');
-            dot.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:7px;background:#ef4444;border-radius:50%;transform:translate(-50%,-50%);';
-            wrap.appendChild(dot);
-            document.body.appendChild(wrap);
-            wrap.animate([
-              { transform: 'translate(-50%,-50%) scale(0.7)', opacity: 1 },
-              { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 }
-            ], { duration: 1400, easing: 'ease-out', fill: 'forwards' });
-            setTimeout(() => wrap.remove(), 1450);
-            try { if (typeof el.focus === 'function') el.focus(); } catch {}
-            el.click();
-            return true;
-          } catch { return false; }
-        })();
-      `);
-      if (ok) {
-        watchStatusEl.textContent = `已触发页面点击${stepTag} (${new Date().toLocaleTimeString()})`;
-        watchStatusEl.style.color = '#059669';
-      }
-    } catch {}
-  }
-}
-
-async function waitForWatchedElementLoaded(sel, cycleId) {
-  const startAt = Date.now();
-  let lastSizeKey = '';
-  let stableCount = 0;
-
-  while (Date.now() - startAt < 15000) {
-    if (!chkWatchEnable.checked || cycleId !== watchCycleId) return false;
-    try {
-      const state = await webview.executeJavaScript(`
-        (() => {
-          try {
-            const el = document.querySelector(${JSON.stringify(sel)});
-            if (!el) return { visible: false };
-            const r = el.getBoundingClientRect();
-            const st = getComputedStyle(el);
-            if (r.width < 4 || r.height < 4 || st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) {
-              return { visible: false };
-            }
-            const imgs = el.tagName === 'IMG' ? [el] : Array.from(el.querySelectorAll('img'));
-            const imgsReady = imgs.every(img => img.complete);
-            const docReady = document.readyState === 'complete';
-            const sizeKey = Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height) + ',' + el.childElementCount;
-            return { visible: true, ready: docReady && imgsReady, sizeKey };
-          } catch {
-            return { visible: false };
-          }
-        })();
-      `);
-      if (!state || !state.visible) return false;
-      if (state.ready && state.sizeKey === lastSizeKey) {
-        stableCount++;
-        if (stableCount >= 2) return true;
-      } else {
-        stableCount = 0;
-        lastSizeKey = state.sizeKey || '';
-      }
-    } catch {
-      return false;
-    }
-    await wait(250);
-  }
-  return true;
-}
-
-async function runWatchTriggerSequence(sel, cycleId) {
-  const mode = watchTimingMode.value;
-  const delay = Math.max(0, Math.min(60000, Number(watchDelayMs.value) || 0));
-  const count = Math.max(1, Math.min(20, Math.round(Number(watchClickCount.value) || 1)));
-  const gap = Math.max(50, Math.min(10000, Number(watchClickGapMs.value) || 250));
-
-  try {
-    if (mode === 'loaded') {
-      watchStatusEl.textContent = '已发现元素，等待加载完全...';
-      watchStatusEl.style.color = '#d97706';
-      const ok = await waitForWatchedElementLoaded(sel, cycleId);
-      if (!ok || !chkWatchEnable.checked || cycleId !== watchCycleId) return;
-    }
-
-    if (delay > 0) {
-      const endTime = Date.now() + delay;
-      while (Date.now() < endTime) {
-        if (!chkWatchEnable.checked || cycleId !== watchCycleId) return;
-        const leftSec = Math.max(0, (endTime - Date.now()) / 1000).toFixed(1);
-        watchStatusEl.textContent = `已发现元素，倒计时 ${leftSec}s 后点击...`;
-        watchStatusEl.style.color = '#d97706';
-        await wait(Math.min(200, Math.max(20, endTime - Date.now())));
-      }
-    }
-
-    watchWasVisible = true;
-    lastWatchTriggerTime = Date.now();
-
-    for (let i = 0; i < count; i++) {
-      if (!chkWatchEnable.checked || cycleId !== watchCycleId) break;
-      await triggerWatchAction(i + 1, count);
-      if (i < count - 1) await wait(gap);
-    }
-  } finally {
-    watchPending = false;
-  }
-}
-
-async function pollWatchElement() {
-  if (!chkWatchEnable.checked || watchPending) return;
-  const sel = watchSelectorInput.value.trim();
-  if (!sel) return;
-
-  try {
-    const isVisibleNow = await webview.executeJavaScript(`
-      (() => {
-        try {
-          const el = document.querySelector(${JSON.stringify(sel)});
-          if (!el) return false;
-          const r = el.getBoundingClientRect();
-          if (r.width < 4 || r.height < 4) return false;
-          const st = getComputedStyle(el);
-          return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
-        } catch {
-          return false;
-        }
-      })();
-    `);
-
-    if (isVisibleNow && !watchWasVisible) {
-      if (Date.now() - lastWatchTriggerTime >= 2500) {
-        watchPending = true;
-        const cycleId = ++watchCycleId;
-        await runWatchTriggerSequence(sel, cycleId);
-      }
-    } else if (!isVisibleNow) {
-      if (watchWasVisible) {
-        watchWasVisible = false;
-        updateWatchStatusText();
-      }
-    }
-  } catch {}
-}
-
-function restartBackgroundWatch() {
-  if (watchTimer) {
-    clearInterval(watchTimer);
-    watchTimer = null;
-  }
-  watchCycleId++;
-  watchPending = false;
-  watchWasVisible = false;
-  if (chkWatchEnable.checked && watchSelectorInput.value.trim()) {
-    watchTimer = setInterval(pollWatchElement, 800);
-    pollWatchElement();
-  }
-  updateWatchStatusText();
-}
 
 async function tryClickLoadMore() {
   if (!document.getElementById('chkLoadMore').checked) return false;
   if (Date.now() - lastPageClickTime < 3200) return false;
 
+  const host = getCurrentHost();
+  const customSelector = (host && customNextSelectors[host]) || '';
   const extraWords = document.getElementById('loadMoreWords').value
     .split(/[,，]/).map(s => s.trim().toLowerCase()).filter(Boolean);
   const words = Array.from(new Set([
@@ -1227,6 +726,7 @@ async function tryClickLoadMore() {
     const clicked = await webview.executeJavaScript(`
       (() => {
         const words = ${JSON.stringify(words)};
+        const customSelector = ${JSON.stringify(customSelector)};
         const isVisible = (el) => {
           if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
           const r = el.getBoundingClientRect();
@@ -1256,6 +756,11 @@ async function tryClickLoadMore() {
 
         const docH = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
         const nearBottom = (window.innerHeight + window.scrollY) >= (docH - 2200);
+
+        if (customSelector && (nearBottom || window.scrollY > 350)) {
+          const el = document.querySelector(customSelector);
+          if (el && isVisible(el) && fire(el)) return '指定按钮';
+        }
 
         const allBtns = Array.from(document.querySelectorAll('button, a, [role="button"]'));
         const loadMoreOnly = ['加载更多', '查看更多', 'load more', 'show more', 'mostra di più', 'voir plus', 'charger plus', 'mehr laden'];
@@ -1380,8 +885,8 @@ async function convertViaCanvas(uint8, srcMime, targetFmt, quality) {
 
 function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-async function downloadBatch(items) {
-  if (!items.length || dlRunning) return;
+async function downloadBatch(items, customSubfolderOverride = null) {
+  if (!items.length || dlRunning) return { done: 0, dup: 0, fail: 0 };
   const batchId = 'b_' + Date.now();
   const targetFmt = document.getElementById('outputFormat').value;
   const quality = Math.min(1, Math.max(0.4, (Number(document.getElementById('outputQuality').value) || 92) / 100));
@@ -1405,42 +910,76 @@ async function downloadBatch(items) {
     while (cursor < items.length && !dlAbort) {
       const idx = cursor++;
       const item = items[idx];
+      let subfolder = '';
+      if (customSubfolderOverride !== null) {
+        subfolder = customSubfolderOverride;
+      } else if (useSubfolder) {
+        subfolder = makeFolderLabel(item);
+      }
+
+      const directSave = targetFmt === 'orig'
+        || item.isVideo
+        || VIDEO_EXTS.has(item.ext)
+        || item.ext === 'gif'
+        || item.ext === 'svg'
+        || item.ext === targetFmt;
+
       try {
-        const fetched = await window.api.fetchImageRaw({
-          url: item.url,
-          fallbackUrl: item.fallbackUrl,
-          referer: item.referer,
-          batchId,
-          dedupMd5
-        });
-        if (!fetched.ok) {
-          fail++;
-          lastError = fetched.error || 'fetch failed';
-        } else if (fetched.duplicate) {
-          dup++;
-        } else {
-          let outBuf = fetched.buffer;
-          let outExt = fetched.ext;
-          if (targetFmt !== 'orig' && targetFmt !== fetched.ext && fetched.ext !== 'gif') {
-            try {
-              outBuf = await convertViaCanvas(fetched.buffer, fetched.mime, targetFmt, quality);
-              outExt = targetFmt;
-            } catch {}
-          }
-          const subfolder = useSubfolder ? makeFolderLabel(item) : '';
-          const saveRes = await window.api.saveImageFile({
+        if (directSave) {
+          const res = await window.api.downloadAndSaveDirect({
+            url: item.url,
+            fallbackUrl: item.fallbackUrl,
+            referer: item.referer,
             batchId,
-            buffer: outBuf,
+            dedupMd5,
             saveDir,
             subfolder,
-            filename: formatName(item, idx + 1),
-            ext: outExt
+            filename: formatName(item, idx + 1)
           });
-          if (saveRes && saveRes.ok === false) {
+          if (!res || !res.ok) {
             fail++;
-            lastError = saveRes.error || 'save failed';
+            lastError = (res && res.error) || 'download failed';
+          } else if (res.duplicate) {
+            dup++;
           } else {
             done++;
+          }
+        } else {
+          const fetched = await window.api.fetchImageRaw({
+            url: item.url,
+            fallbackUrl: item.fallbackUrl,
+            referer: item.referer,
+            batchId,
+            dedupMd5
+          });
+          if (!fetched.ok) {
+            fail++;
+            lastError = fetched.error || 'fetch failed';
+          } else if (fetched.duplicate) {
+            dup++;
+          } else {
+            let outBuf = fetched.buffer;
+            let outExt = fetched.ext;
+            if (!VIDEO_EXTS.has(fetched.ext) && fetched.ext !== 'gif' && fetched.ext !== 'svg' && targetFmt !== fetched.ext) {
+              try {
+                outBuf = await convertViaCanvas(fetched.buffer, fetched.mime, targetFmt, quality);
+                outExt = targetFmt;
+              } catch {}
+            }
+            const saveRes = await window.api.saveImageFile({
+              batchId,
+              buffer: outBuf,
+              saveDir,
+              subfolder,
+              filename: formatName(item, idx + 1),
+              ext: outExt
+            });
+            if (saveRes && saveRes.ok === false) {
+              fail++;
+              lastError = saveRes.error || 'save failed';
+            } else {
+              done++;
+            }
           }
         }
       } catch (err) {
@@ -1464,7 +1003,8 @@ async function downloadBatch(items) {
   updateCounters();
   const errTip = lastError ? ` | 最后报错: ${lastError}` : '';
   const tag = dlAbort ? '已停止' : '完成';
-  statusText.textContent = `${tag}！成功 ${done} 张，去重跳过 ${dup} 张，失败 ${fail} 张${errTip}`;
+  statusText.textContent = `${tag}！成功 ${done} 个，去重跳过 ${dup} 个，失败 ${fail} 个${errTip}`;
+  return { done, dup, fail };
 }
 
 function stopAutoScroll() {
@@ -1508,16 +1048,155 @@ btnAutoScroll.addEventListener('click', () => {
   autoScrollTick();
 });
 
-function loadUrlAndWait(url, timeoutMs = 18000) {
+function loadUrlAndWait(url, timeoutMs = 22000) {
   return new Promise((resolve) => {
     let done = false;
-    const finish = () => { if (!done) { done = true; webview.removeEventListener('did-finish-load', finish); resolve(); } };
-    webview.addEventListener('did-finish-load', finish);
-    setTimeout(finish, timeoutMs);
-    webview.loadURL(url);
+    let timer = null;
+    const finish = (ok = true) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      webview.removeEventListener('did-finish-load', onLoad);
+      webview.removeEventListener('did-fail-load', onFail);
+      webview.removeEventListener('render-process-gone', onGone);
+      resolve(ok);
+    };
+    const onLoad = () => finish(true);
+    const onFail = (e) => {
+      if (e && e.isMainFrame && e.errorCode !== -3) finish(false);
+    };
+    const onGone = () => finish(false);
+
+    webview.addEventListener('did-finish-load', onLoad);
+    webview.addEventListener('did-fail-load', onFail);
+    webview.addEventListener('render-process-gone', onGone);
+    timer = setTimeout(() => finish(true), timeoutMs);
+    try {
+      webview.loadURL(url);
+    } catch {
+      finish(false);
+    }
   });
 }
 
+function clearMediaList() {
+  imagesMap.clear();
+  renderedKeys.clear();
+  selectedSource = 'all';
+  currentPage = 1;
+  renderCurrentPage();
+}
+
+// ========== 链接总池子全自动逐站提取 + 下载 ==========
+btnPoolStart.addEventListener('click', async () => {
+  if (poolRunning) {
+    poolAbort = true;
+    dlAbort = true;
+    poolStatusEl.textContent = '正在停止总池任务...';
+    return;
+  }
+
+  let queue = parsePoolLines(poolUrlsInput.value);
+  if (!queue.length) {
+    poolStatusEl.textContent = '请先粘贴官网链接到总池子中';
+    return;
+  }
+
+  stopAutoScroll();
+  if (batchRunning) batchAbort = true;
+
+  poolRunning = true;
+  poolAbort = false;
+  btnPoolStart.textContent = '停止总池任务';
+  btnPoolStart.className = 'danger';
+
+  const totalAtStart = queue.length;
+  let processedSites = 0;
+  let totalFilesSaved = 0;
+  let seqNum = Math.max(1, Number(poolSeqInput.value) || 1);
+
+  while (queue.length > 0 && !poolAbort) {
+    const targetUrl = queue[0];
+    const domain = getDomain(targetUrl);
+    const folderName = `${String(seqNum).padStart(4, '0')}_${domain}`;
+    const scrollSteps = Math.max(0, Math.min(100, Number(poolScrollStepsEl.value) || 0));
+    const waitMs = Math.max(1, Math.min(30, Number(poolWaitSecEl.value) || 3)) * 1000;
+
+    if (poolClearPerSiteEl.checked) {
+      clearMediaList();
+    }
+
+    poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 加载 ${domain} → ${folderName}`;
+    const loadOk = await loadUrlAndWait(targetUrl, 22000);
+    if (poolAbort) break;
+
+    if (!loadOk) {
+      poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 跳过无法打开的网址: ${domain}`;
+    } else {
+      await wait(waitMs);
+      if (poolAbort) break;
+      await scanDomImages(true);
+
+      let lastHeight = 0;
+      let stall = 0;
+      for (let step = 0; step < scrollSteps; step++) {
+        if (poolAbort) break;
+        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] ${domain} 滚动 ${step + 1}/${scrollSteps} (已抓 ${imagesMap.size})`;
+        await webview.executeJavaScript(`window.scrollBy(0, ${getScrollStepPx()});`).catch(() => {});
+        await wait(getScrollIntervalMs());
+        await scanDomImages(false);
+        const h = await webview.executeJavaScript('document.body.scrollHeight').catch(() => 0);
+        if (h === lastHeight) {
+          stall++;
+          if (stall >= 2) break;
+        } else {
+          stall = 0;
+          lastHeight = h;
+        }
+      }
+
+      if (!poolAbort) {
+        await wait(1500);
+        await scanDomImages(true);
+      }
+    }
+
+    if (poolAbort) break;
+
+    const targets = getVisibleSorted().filter(i => i.selected);
+    if (targets.length > 0) {
+      poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在下载 ${folderName} (${targets.length} 个媒体)...`;
+      const dlRes = await downloadBatch(targets, folderName);
+      totalFilesSaved += dlRes.done;
+    }
+
+    if (poolAbort) break;
+
+    queue.shift();
+    seqNum++;
+    processedSites++;
+    poolSeqInput.value = seqNum;
+    poolUrlsInput.value = queue.join('\n');
+    savePoolState();
+
+    if (processedSites % 25 === 0) {
+      await window.api.clearBrowserCache();
+    }
+  }
+
+  if (poolClearPerSiteEl.checked && !poolAbort) {
+    clearMediaList();
+  }
+
+  poolRunning = false;
+  btnPoolStart.textContent = '开始总池自动下载';
+  btnPoolStart.className = 'primary';
+  poolStatusEl.textContent = poolAbort
+    ? `已暂停！本次完成 ${processedSites} 站（共下载 ${totalFilesSaved} 个），剩余 ${queue.length} 站`
+    : `总池全部完成！共 ${processedSites} 个网站，累计保存 ${totalFilesSaved} 个文件`;
+});
+
+// ========== 批量 URL 仅滚动抓取 ==========
 document.getElementById('btnOpenBatch').addEventListener('click', () => document.getElementById('batchModal').classList.add('open'));
 document.getElementById('btnCloseBatch').addEventListener('click', () => document.getElementById('batchModal').classList.remove('open'));
 document.getElementById('btnStartBatch').addEventListener('click', async () => {
@@ -1574,7 +1253,7 @@ window.api.onExternalImages((payload) => {
   const key = makeSourceKey(getDomain(ref), title);
   selectedSource = key;
   currentPage = 1;
-  statusText.textContent = `已从真 Chrome 导入 ${list.length} 张图片（已自动切到该页面分组）`;
+  statusText.textContent = `已从真 Chrome 导入 ${list.length} 个媒体（已自动切到该页面分组）`;
   renderCurrentPage();
 });
 
@@ -1594,29 +1273,16 @@ document.getElementById('btnGo').addEventListener('click', () => {
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnGo').click(); });
 document.getElementById('btnBack').addEventListener('click', () => webview.goBack());
 document.getElementById('btnForward').addEventListener('click', () => webview.goForward());
-document.getElementById('btnReload').addEventListener('click', () => {
-  watchWasVisible = false;
-  webview.reload();
-});
-document.getElementById('btnClear').addEventListener('click', () => {
-  imagesMap.clear();
-  renderedKeys.clear();
-  selectedSource = 'all';
-  currentPage = 1;
-  renderCurrentPage();
-});
+document.getElementById('btnReload').addEventListener('click', () => webview.reload());
+document.getElementById('btnClear').addEventListener('click', clearMediaList);
 document.getElementById('btnScanNow').addEventListener('click', () => scanDomImages(true));
 
-webview.addEventListener('did-navigate', (e) => {
-  urlInput.value = e.url;
-  watchWasVisible = false;
-  loadCurrentHostWatchRule(e.url, false);
-});
+webview.addEventListener('did-navigate', (e) => { urlInput.value = e.url; updatePickStatus(); });
 webview.addEventListener('did-finish-load', () => {
   const curUrl = cleanPageUrl(webview.getURL());
   const curTitle = safePageTitle();
   if (curUrl && curTitle) urlTitleCache.set(curUrl, curTitle);
-  loadCurrentHostWatchRule(curUrl, false);
+  updatePickStatus();
   scanDomImages(true);
 });
 
@@ -1679,33 +1345,10 @@ document.getElementById('btnApplyFilter').addEventListener('click', () => {
   renderCurrentPage();
 });
 
-async function executeConfiguredClickSequence() {
-  const count = Math.max(1, Math.min(20, Math.round(Number(watchClickCount.value) || 1)));
-  const gap = Math.max(50, Math.min(10000, Number(watchClickGapMs.value) || 250));
-  for (let i = 0; i < count; i++) {
-    await triggerWatchAction(i + 1, count);
-    if (i < count - 1) await wait(gap);
-  }
-}
-
-btnTestWatchClick.addEventListener('click', () => executeConfiguredClickSequence());
-
-function restartNativeLoop() {
-  if (nativeLoopTimer) { clearInterval(nativeLoopTimer); nativeLoopTimer = null; }
-  if (!chkNativeLoop.checked) { updateWatchStatusText(); return; }
-  const interval = Math.max(150, Math.min(60000, Number(nativeLoopMs.value) || 2000));
-  const tick = async () => {
-    if (!chkNativeLoop.checked || nativeLoopBusy) return;
-    nativeLoopBusy = true;
-    try { await executeConfiguredClickSequence(); } finally { nativeLoopBusy = false; }
-  };
-  tick();
-  nativeLoopTimer = setInterval(tick, interval);
-}
-
-chkNativeLoop.addEventListener('change', restartNativeLoop);
-nativeLoopMs.addEventListener('change', () => { if (chkNativeLoop.checked) restartNativeLoop(); });
-
-document.getElementById('lightbox').addEventListener('click', () => {
+document.getElementById('lightbox').addEventListener('click', (e) => {
+  if (e.target.id === 'lightboxVideo') return;
+  const lbVid = document.getElementById('lightboxVideo');
+  lbVid.pause();
+  lbVid.src = '';
   document.getElementById('lightbox').classList.remove('open');
 });
