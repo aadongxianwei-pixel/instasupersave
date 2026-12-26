@@ -600,12 +600,18 @@ async function scanDomImages(includeBg = false) {
   } catch {}
 }
 
-// 回到页面顶部并截取整页长图
+function loadImgFromDataUrl(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+}
+
+// 真实滚动一屏一屏截取并自动拼接成完整整页长图
 async function takeFullPageScreenshot(subfolderOverride = null) {
   try {
-    await webview.executeJavaScript('window.scrollTo(0, 0);').catch(() => {});
-    await wait(450);
-
     const wcId = webview.getWebContentsId();
     const curUrl = webview.getURL() || '';
     const domain = getDomain(curUrl);
@@ -619,20 +625,133 @@ async function takeFullPageScreenshot(subfolderOverride = null) {
       subfolder = title && title !== domain ? `${domain} - ${title}`.slice(0, 55) : domain;
     }
 
-    const res = await window.api.captureFullpageScreenshot({
-      webContentsId: wcId,
+    const metrics = await webview.executeJavaScript(`
+      (() => {
+        const se = document.scrollingElement || document.documentElement || document.body;
+        return {
+          scrollH: Math.max(se.scrollHeight, document.body ? document.body.scrollHeight : 0),
+          viewW: window.innerWidth,
+          viewH: window.innerHeight
+        };
+      })();
+    `);
+
+    if (!metrics || metrics.viewW < 50 || metrics.viewH < 50) {
+      return { ok: false, error: '网页视口太小，无法截图' };
+    }
+
+    const maxCssH = Math.min(metrics.scrollH, 16000);
+    const slices = [];
+
+    try {
+      // 第 1 屏：滚回最顶部，保留完整顶部导航栏
+      await webview.executeJavaScript('window.scrollTo(0, 0);').catch(() => {});
+      await wait(320);
+
+      const first = await window.api.captureWebviewSlice({ webContentsId: wcId });
+      if (!first || !first.ok) {
+        return { ok: false, error: (first && first.error) || '首屏截图失败' };
+      }
+      slices.push({ dataUrl: first.dataUrl, actualY: 0 });
+
+      // 如果页面超过一屏，先隐藏吸顶/悬浮导航栏再逐屏向下滚动截取
+      if (maxCssH > metrics.viewH + 5) {
+        await webview.executeJavaScript(`
+          (() => {
+            window.__ipHiddenFixed = [];
+            const vh = window.innerHeight;
+            document.querySelectorAll('*').forEach(el => {
+              const st = getComputedStyle(el);
+              if (st.position === 'fixed' || st.position === 'sticky') {
+                const r = el.getBoundingClientRect();
+                if (r.height > 0 && r.height < vh * 0.45) {
+                  window.__ipHiddenFixed.push({ el, vis: el.style.visibility });
+                  el.style.visibility = 'hidden';
+                }
+              }
+            });
+          })();
+        `).catch(() => {});
+
+        let lastActualY = 0;
+        const stepH = Math.max(100, metrics.viewH - 20);
+        for (let targetY = stepH; targetY < maxCssH; targetY += stepH) {
+          const actualY = await webview.executeJavaScript(`
+            new Promise(resolve => {
+              window.scrollTo(0, ${targetY});
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY)));
+            });
+          `).catch(() => -1);
+
+          await wait(240);
+          if (actualY < 0 || actualY <= lastActualY) break;
+          lastActualY = actualY;
+
+          const slice = await window.api.captureWebviewSlice({ webContentsId: wcId });
+          if (slice && slice.ok) {
+            slices.push({ dataUrl: slice.dataUrl, actualY });
+          }
+          if (actualY + metrics.viewH >= maxCssH - 2) break;
+        }
+      }
+    } finally {
+      // 恢复被隐藏的吸顶元素并回到页面顶部
+      await webview.executeJavaScript(`
+        (() => {
+          if (Array.isArray(window.__ipHiddenFixed)) {
+            window.__ipHiddenFixed.forEach(item => { item.el.style.visibility = item.vis; });
+            window.__ipHiddenFixed = [];
+          }
+          window.scrollTo(0, 0);
+        })();
+      `).catch(() => {});
+    }
+
+    // 用离屏 Canvas 把每一屏精准拼接成一张长图
+    const loadedImgs = [];
+    for (const s of slices) {
+      const imgEl = await loadImgFromDataUrl(s.dataUrl);
+      loadedImgs.push({ img: imgEl, actualY: s.actualY });
+    }
+
+    const firstImg = loadedImgs[0].img;
+    const scale = firstImg.naturalWidth / metrics.viewW;
+    const lastSlice = loadedImgs[loadedImgs.length - 1];
+    const totalPxH = Math.min(
+      Math.round((lastSlice.actualY + metrics.viewH) * scale),
+      24000
+    );
+
+    const canvas = document.createElement('canvas');
+    canvas.width = firstImg.naturalWidth;
+    canvas.height = Math.max(firstImg.naturalHeight, totalPxH);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (const item of loadedImgs) {
+      ctx.drawImage(item.img, 0, Math.round(item.actualY * scale));
+    }
+
+    const outBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!outBlob) return { ok: false, error: '长图拼接导出失败' };
+    const outBuf = new Uint8Array(await outBlob.arrayBuffer());
+
+    return await window.api.saveImageFile({
+      batchId: null,
+      buffer: outBuf,
       saveDir,
       subfolder,
-      filename: `0000_${domain}_整页长截图`
+      filename: `0000_${domain}_整页长截图`,
+      ext: 'png'
     });
-    return res;
   } catch (err) {
     return { ok: false, error: err.message || String(err) };
   }
 }
 
 document.getElementById('btnFullShot').addEventListener('click', async () => {
-  statusText.textContent = '正在截取整页长图...';
+  statusText.textContent = '正在滚动截取整页长图并拼接...';
   const res = await takeFullPageScreenshot(null);
   if (res && res.ok) {
     statusText.textContent = `整页长截图已保存：${res.path}`;
@@ -1132,7 +1251,7 @@ function clearMediaList() {
   renderCurrentPage();
 }
 
-// ========== 链接总池子：先下滑加载整页 -> 下载全部媒体 -> 截取整页长图保存 -> 下一站 ==========
+// ========== 链接总池子：先下滑加载整页 -> 下载全部媒体 -> 滚动拼接整页长图保存 -> 下一站 ==========
 btnPoolStart.addEventListener('click', async () => {
   if (poolRunning) {
     poolAbort = true;
@@ -1182,7 +1301,6 @@ btnPoolStart.addEventListener('click', async () => {
       if (poolAbort) break;
       await scanDomImages(true);
 
-      // 1. 下滑加载整个页面（直到到达页面底部且高度稳定，或达到最大次数）
       let lastHeight = 0;
       let stall = 0;
       for (let step = 0; step < scrollSteps; step++) {
@@ -1214,7 +1332,6 @@ btnPoolStart.addEventListener('click', async () => {
         await scanDomImages(true);
       }
 
-      // 2. 下载本页面收集到的全部媒体到 0001_域名 文件夹
       const targets = getVisibleSorted().filter(i => i.selected);
       if (targets.length > 0 && !poolAbort) {
         poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在下载 ${folderName} (${targets.length} 个媒体)...`;
@@ -1222,9 +1339,8 @@ btnPoolStart.addEventListener('click', async () => {
         totalFilesSaved += dlRes.done;
       }
 
-      // 3. 下载完成后，回顶部并截取整个网页长图一起保存到该文件夹
       if (!poolAbort && poolFullScreenshotEl.checked) {
-        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在截取整页长图并保存...`;
+        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在滚动拼接整页长图...`;
         const shotRes = await takeFullPageScreenshot(folderName);
         if (shotRes && shotRes.ok) {
           totalFilesSaved += 1;
