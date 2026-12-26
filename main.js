@@ -233,59 +233,22 @@ ipcMain.handle('clear-browser-cache', async () => {
   return true;
 });
 
-// 截取整个网页长图并保存到指定文件夹
-ipcMain.handle('capture-fullpage-screenshot', async (_, { webContentsId, saveDir, subfolder, filename }) => {
+// 截取当前 webview 可见画面切片（供滚动拼接整页长图用）
+ipcMain.handle('capture-webview-slice', async (_, { webContentsId }) => {
   try {
     const wc = webContents.fromId(Number(webContentsId));
     if (!wc || wc.isDestroyed()) {
       return { ok: false, error: 'WebView not ready' };
     }
-
-    const targetDir = subfolder ? path.join(saveDir, sanitizeName(subfolder, 70)) : saveDir;
-    await fs.promises.mkdir(targetDir, { recursive: true });
-
-    let buf = null;
-    const wasAttached = wc.debugger.isAttached();
-    try {
-      if (!wasAttached) wc.debugger.attach('1.3');
-      const metrics = await wc.debugger.sendCommand('Page.getLayoutMetrics');
-      const size = metrics.cssContentSize || metrics.contentSize || { width: 1440, height: 900 };
-      const w = Math.max(200, Math.ceil(size.width));
-      const h = Math.max(200, Math.min(Math.ceil(size.height), 16000));
-      const shot = await wc.debugger.sendCommand('Page.captureScreenshot', {
-        format: 'png',
-        fromSurface: true,
-        captureBeyondViewport: true,
-        clip: { x: 0, y: 0, width: w, height: h, scale: 1 }
-      });
-      if (shot && shot.data) {
-        buf = Buffer.from(shot.data, 'base64');
-      }
-    } catch {
-      // CDP 不可用时退回到可见区域截图
-      try {
-        const nativeImg = await wc.capturePage();
-        buf = nativeImg.toPNG();
-      } catch {}
-    } finally {
-      if (!wasAttached && wc.debugger.isAttached()) {
-        try { wc.debugger.detach(); } catch {}
-      }
+    const img = await wc.capturePage();
+    if (!img || img.isEmpty()) {
+      return { ok: false, error: 'Empty slice' };
     }
-
-    if (!buf || buf.length === 0) {
-      return { ok: false, error: 'Empty screenshot' };
-    }
-
-    const safeBase = sanitizeName(filename || '0000_整页长截图', 80);
-    let finalName = `${safeBase}.png`;
-    let idx = 1;
-    while (fs.existsSync(path.join(targetDir, finalName))) {
-      finalName = `${safeBase}_${idx++}.png`;
-    }
-    const fullPath = path.join(targetDir, finalName);
-    await fs.promises.writeFile(fullPath, buf);
-    return { ok: true, path: fullPath };
+    return {
+      ok: true,
+      dataUrl: img.toDataURL(),
+      size: img.getSize()
+    };
   } catch (err) {
     return { ok: false, error: err.message || String(err) };
   }
