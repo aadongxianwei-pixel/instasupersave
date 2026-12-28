@@ -1,8 +1,22 @@
- const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
+
+// 拦截 Electron 31 帧销毁导致的底层竞态异常，防止弹出报错框打断批量任务
+process.on('uncaughtException', (err) => {
+  const msg = err && err.message ? err.message : String(err);
+  if (/Render frame was disposed|WebFrameMain|Object has been destroyed|WebContents/i.test(msg)) {
+    console.warn('Ignored disposed frame error:', msg);
+    return;
+  }
+  console.error('Main uncaughtException:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.warn('Main unhandledRejection:', reason);
+});
 
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -127,19 +141,19 @@ function startLocalBridge() {
 }
 
 app.on('web-contents-created', (_, contents) => {
-  contents.setUserAgent(CLEAN_UA);
   try {
+    contents.setUserAgent(CLEAN_UA);
     contents.setBackgroundThrottling(false);
-  } catch {}
 
-  if (contents.getType() === 'webview') {
-    contents.setWindowOpenHandler(() => {
-      if (blockAdPopups) {
-        return { action: 'deny' };
-      }
-      return { action: 'allow' };
-    });
-  }
+    if (contents.getType() === 'webview') {
+      contents.setWindowOpenHandler(() => {
+        if (blockAdPopups) {
+          return { action: 'deny' };
+        }
+        return { action: 'allow' };
+      });
+    }
+  } catch {}
 });
 
 function createWindow() {
@@ -147,51 +161,57 @@ function createWindow() {
   browserSession.setUserAgent(CLEAN_UA, 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7');
 
   browserSession.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
-    const reqHeaders = { ...details.requestHeaders };
-    setHeaderCaseInsensitive(reqHeaders, 'User-Agent', CLEAN_UA);
-    for (const k of Object.keys(reqHeaders)) {
-      const lk = k.toLowerCase();
-      if (lk === 'sec-ch-ua' || lk === 'sec-ch-ua-full-version-list') {
-        const val = String(reqHeaders[k] || '');
-        if (/electron|imaget/i.test(val)) {
-          reqHeaders[k] = `"Chromium";v="${majorVer}", "Not/A)Brand";v="8", "Google Chrome";v="${majorVer}"`;
+    try {
+      const reqHeaders = { ...details.requestHeaders };
+      setHeaderCaseInsensitive(reqHeaders, 'User-Agent', CLEAN_UA);
+      for (const k of Object.keys(reqHeaders)) {
+        const lk = k.toLowerCase();
+        if (lk === 'sec-ch-ua' || lk === 'sec-ch-ua-full-version-list') {
+          const val = String(reqHeaders[k] || '');
+          if (/electron|imaget/i.test(val)) {
+            reqHeaders[k] = `"Chromium";v="${majorVer}", "Not/A)Brand";v="8", "Google Chrome";v="${majorVer}"`;
+          }
         }
       }
+      callback({ requestHeaders: reqHeaders });
+    } catch {
+      callback({ requestHeaders: details.requestHeaders });
     }
-    callback({ requestHeaders: reqHeaders });
   });
 
   browserSession.webRequest.onCompleted({ urls: ['<all_urls>'] }, (details) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (details.statusCode < 200 || details.statusCode >= 300) return;
-    if (!/^https?:\/\//i.test(details.url)) return;
+    try {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (details.statusCode < 200 || details.statusCode >= 300) return;
+      if (!/^https?:\/\//i.test(details.url)) return;
 
-    const cleanUrl = details.url.split('?')[0].toLowerCase();
-    if (/\.(m3u8|mpd|m4s|ts)$/i.test(cleanUrl)) return;
+      const cleanUrl = details.url.split('?')[0].toLowerCase();
+      if (/\.(m3u8|mpd|m4s|ts)$/i.test(cleanUrl)) return;
 
-    const headers = details.responseHeaders || {};
-    const ctKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type');
-    const ct = ctKey ? headers[ctKey].join(';').toLowerCase() : '';
+      const headers = details.responseHeaders || {};
+      const ctKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type');
+      const ct = ctKey ? headers[ctKey].join(';').toLowerCase() : '';
 
-    const isVideo = details.resourceType === 'media'
-      || ct.includes('video/')
-      || /\.(mp4|webm|mov|m4v|ogv)$/i.test(cleanUrl);
-    const isImage = details.resourceType === 'image'
-      || ct.includes('image/')
-      || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)$/i.test(cleanUrl);
+      const isVideo = details.resourceType === 'media'
+        || ct.includes('video/')
+        || /\.(mp4|webm|mov|m4v|ogv)$/i.test(cleanUrl);
+      const isImage = details.resourceType === 'image'
+        || ct.includes('image/')
+        || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)$/i.test(cleanUrl);
 
-    if (!isImage && !isVideo) return;
+      if (!isImage && !isVideo) return;
 
-    const lenKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-length');
-    const size = lenKey ? parseInt(headers[lenKey][0], 10) || 0 : 0;
+      const lenKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-length');
+      const size = lenKey ? parseInt(headers[lenKey][0], 10) || 0 : 0;
 
-    mainWindow.webContents.send('image-detected', {
-      url: details.url,
-      mime: ct.split(';')[0].trim(),
-      size,
-      referer: details.referrer || '',
-      mediaType: isVideo ? 'video' : 'image'
-    });
+      mainWindow.webContents.send('image-detected', {
+        url: details.url,
+        mime: ct.split(';')[0].trim(),
+        size,
+        referer: details.referrer || '',
+        mediaType: isVideo ? 'video' : 'image'
+      });
+    } catch {}
   });
 
   mainWindow = new BrowserWindow({
@@ -275,7 +295,7 @@ ipcMain.handle('set-keep-awake', (_, enabled) => {
 ipcMain.handle('capture-webview-slice', async (_, { webContentsId }) => {
   try {
     const wc = webContents.fromId(Number(webContentsId));
-    if (!wc || wc.isDestroyed()) {
+    if (!wc || wc.isDestroyed() || wc.isCrashed()) {
       return { ok: false, error: 'WebView not ready' };
     }
     const img = await wc.capturePage();
