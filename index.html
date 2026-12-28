@@ -1,388 +1,532 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <title>ImagetPro v2.4</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { height: 100%; }
-    body { font-family: "Microsoft YaHei", -apple-system, sans-serif; height: 100vh; display: flex; flex-direction: column; background: #f3f4f6; color: #1f2937; overflow: hidden; }
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, powerSaveBlocker } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const http = require('http');
 
-    .topbar { flex-shrink: 0; display: flex; gap: 6px; padding: 8px 10px; background: #fff; border-bottom: 1px solid #e5e7eb; align-items: center; flex-wrap: wrap; }
-    .brand { font-weight: 700; color: #4f46e5; margin-right: 4px; font-size: 13px; white-space: nowrap; }
-    .topbar input { flex: 1; min-width: 120px; padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
-    button { padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; font-size: 12px; color: #374151; white-space: nowrap; }
-    button:hover { background: #f3f4f6; }
-    button:disabled { opacity: .5; cursor: not-allowed; }
-    button.primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
-    button.primary:hover { background: #4338ca; }
-    button.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
-    button.danger:hover { background: #b91c1c; }
-    button.pick { background: #f59e0b; border-color: #f59e0b; color: #fff; font-weight: 600; }
-    button.pick:hover { background: #d97706; }
+app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
-    .main { flex: 1; min-height: 0; min-width: 0; display: flex; overflow: hidden; position: relative; }
-    .browser-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
-    webview { flex: 1; width: 100%; height: 100%; background: #fff; }
+const chromeVer = process.versions.chrome || '126.0.0.0';
+const majorVer = chromeVer.split('.')[0];
+const CLEAN_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
+const MEDIA_ACCEPT = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,video/*,*/*;q=0.8';
+app.userAgentFallback = CLEAN_UA;
 
-    .browser-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; background: rgba(255,255,255,.96); backdrop-filter: blur(6px); border: 1px solid #d1d5db; border-radius: 10px; padding: 6px 9px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; box-shadow: 0 6px 18px rgba(0,0,0,.14); font-size: 12px; z-index: 10; }
-    .browser-bar label { display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
-    .browser-bar input[type="number"] { width: 64px; padding: 3px 5px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
-    .browser-bar input[type="text"] { width: 140px; padding: 3px 6px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
-    .batch-status { color: #059669; font-weight: 600; margin-left: auto; white-space: nowrap; }
+const PARTITION = 'persist:browser';
+const BRIDGE_PORT = 17890;
+let mainWindow;
+let browserSession;
+let blockAdPopups = true;
+let powerSaveId = null;
 
-    .splitter {
-      width: 10px;
-      flex-shrink: 0;
-      background: #e5e7eb;
-      cursor: col-resize;
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 25;
-      transition: background .15s;
-    }
-    .splitter:hover { background: #c7d2fe; }
-    .splitter.is-collapsed { cursor: default; background: #d1d5db; width: 12px; }
-    #sideToggleBtn {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%);
-      width: 18px;
-      height: 60px;
-      padding: 0;
-      border: none;
-      border-radius: 8px;
-      background: #4f46e5;
-      color: #fff;
-      font-size: 16px;
-      font-weight: 700;
-      line-height: 60px;
-      text-align: center;
-      cursor: pointer;
-      box-shadow: 0 2px 10px rgba(79,70,229,.35);
-      z-index: 30;
-    }
-    #sideToggleBtn:hover { background: #4338ca; }
-    .splitter.is-collapsed #sideToggleBtn { left: auto; right: 2px; transform: translateY(-50%); border-radius: 8px 0 0 8px; }
+const batchStates = new Map();
+const domainStrategyCache = new Map();
 
-    .side-pane { width: 540px; min-width: 240px; max-width: 85vw; min-height: 0; display: flex; flex-direction: column; background: #f9fafb; flex-shrink: 0; }
-    .side-pane.collapsed { display: none !important; }
-    .side-header { flex-shrink: 0; padding: 7px 10px; background: #fff; border-bottom: 1px solid #e5e7eb; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-    .side-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .side-actions { display: flex; gap: 4px; flex-wrap: wrap; }
-    #sourceFilter { flex: 1; min-width: 140px; padding: 4px 6px; border: 1px solid #c7d2fe; border-radius: 5px; font-size: 12px; background: #eef2ff; color: #312e81; font-weight: 600; }
+function getBatchState(batchId) {
+  if (!batchStates.has(batchId)) {
+    batchStates.set(batchId, { hashes: new Set(), usedNames: new Set() });
+  }
+  return batchStates.get(batchId);
+}
 
-    .pool-box { background: #f8fafc; border: 1px solid #dbeafe; border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; }
-    .pool-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .pool-title { font-weight: 700; color: #1d4ed8; font-size: 12px; }
-    #poolStatus { font-size: 11px; color: #059669; font-weight: 600; flex: 1; min-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .pool-body { display: flex; flex-direction: column; gap: 5px; }
-    .pool-body.hidden { display: none; }
-    #poolUrlsInput { width: 100%; height: 74px; min-height: 44px; max-height: 220px; resize: vertical; padding: 5px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: Consolas, monospace; font-size: 11px; line-height: 1.4; }
-    .pool-ctrl { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; }
-    .pool-ctrl input[type="number"] { width: 48px; padding: 2px 4px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 11px; }
+function sanitizeName(name, maxLen = 80) {
+  return String(name || 'file')
+    .replace(/[<>:"/\\|?*\x00-\x1F®™©•]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/[. ]+$/g, '')
+    .trim()
+    .slice(0, maxLen) || 'media';
+}
 
-    .grid {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      padding: 8px;
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
-      grid-auto-rows: 164px;
-      gap: 8px;
-      align-content: start;
+function inferExt(url, mime) {
+  const map = {
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'image/svg+xml': 'svg',
+    'image/avif': 'avif',
+    'image/bmp': 'bmp',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-m4v': 'm4v',
+    'video/ogg': 'ogv'
+  };
+  if (mime && map[mime]) return map[mime];
+  const m = String(url).split('?')[0].match(/\.(jpg|jpeg|png|webp|gif|svg|avif|bmp|mp4|webm|mov|m4v|ogv)$/i);
+  return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
+}
+
+function setHeaderCaseInsensitive(headers, targetKey, value) {
+  const lower = targetKey.toLowerCase();
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === lower) delete headers[k];
+  }
+  headers[targetKey] = value;
+}
+
+function startLocalBridge() {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
     }
 
-    .card {
-      background: #fff;
-      border: 1px solid #e5e7eb;
-      border-radius: 6px;
-      overflow: hidden;
-      position: relative;
-      height: 164px;
-      display: block;
+    if (req.method === 'GET' && req.url === '/ping') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, app: 'ImagetPro' }));
+      return;
     }
-    .card.selected { border-color: #4f46e5; box-shadow: 0 0 0 1px #4f46e5; }
-    .card-check { position: absolute; top: 5px; left: 5px; width: 15px; height: 15px; cursor: pointer; z-index: 2; }
-    .card-badge { position: absolute; top: 5px; right: 5px; background: rgba(17,24,39,.74); color: #fff; font-size: 10px; padding: 1px 4px; border-radius: 3px; z-index: 2; }
-    .card-ext { position: absolute; left: 5px; top: 88px; background: rgba(79,70,229,.88); color: #fff; font-size: 9px; padding: 1px 4px; border-radius: 3px; text-transform: uppercase; z-index: 2; }
-    .card-ext.video { background: #dc2626; }
-    .card img { width: 100%; height: 112px; object-fit: contain; display: block; background: #f8fafc; cursor: zoom-in; padding: 2px; }
-    .video-thumb { width: 100%; height: 112px; background: #111827; color: #f9fafb; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: zoom-in; position: relative; }
-    .video-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .7; padding: 0; }
-    .video-play { position: relative; z-index: 1; background: rgba(220,38,38,.9); color: #fff; border-radius: 99px; padding: 4px 10px; font-size: 11px; font-weight: 700; }
-    .card-name { height: 24px; line-height: 24px; padding: 0 6px; font-size: 11px; color: #374151; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid #f3f4f6; }
-    .card-btns { height: 26px; display: flex; border-top: 1px solid #f0f0f0; }
-    .card-btns button { flex: 1; border: none; border-radius: 0; font-size: 11px; padding: 0; height: 26px; line-height: 26px; }
-    .card-btns button + button { border-left: 1px solid #f0f0f0; }
 
-    .pager { flex-shrink: 0; padding: 5px 10px; background: #fff; border-top: 1px solid #e5e7eb; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: #4b5563; }
-
-    .footer { flex-shrink: 0; padding: 8px 10px; background: #fff; border-top: 1px solid #e5e7eb; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-    .frow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .frow label { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
-    .frow select, .frow input[type="text"], .frow input[type="number"] { padding: 4px 6px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
-    .grow { flex: 1; min-width: 80px; }
-    .progress-wrap { width: 100%; height: 5px; background: #e5e7eb; border-radius: 99px; overflow: hidden; display: none; }
-    .progress-bar { height: 100%; width: 0%; background: #4f46e5; transition: width .2s; }
-    .status-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    #statusText { font-size: 11px; color: #4b5563; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 100px; }
-    .tip { font-size: 11px; color: #6b7280; line-height: 1.5; }
-
-    .modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 100; }
-    .modal-mask.open { display: flex; }
-    .modal { width: min(540px, 92vw); max-height: 85vh; overflow-y: auto; background: #fff; border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 11px; box-shadow: 0 12px 32px rgba(0,0,0,.25); font-size: 13px; }
-    .modal h3 { font-size: 15px; border-bottom: 1px solid #f0f0f0; padding-bottom: 8px; }
-    .field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .field > span.lbl { width: 96px; color: #4b5563; font-size: 12px; }
-    .field input[type="number"] { width: 90px; padding: 4px 6px; border: 1px solid #d1d5db; border-radius: 4px; }
-    .field input[type="text"], .field select, textarea { flex: 1; min-width: 120px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; }
-    #batchUrlsInput { min-height: 150px; resize: vertical; font-family: Consolas, monospace; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid #f0f0f0; }
-
-    #lightboxImg { max-width: 86vw; max-height: 80vh; background: #fff; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
-    #lightboxVideo { max-width: 86vw; max-height: 80vh; background: #000; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
-  </style>
-</head>
-<body>
-  <div class="topbar">
-    <span class="brand">ImagetPro v2.4</span>
-    <button id="btnBack" title="后退">←</button>
-    <button id="btnForward" title="前进">→</button>
-    <button id="btnReload" title="刷新">↻</button>
-    <input id="urlInput" type="text" placeholder="输入网址，回车前往" value="https://polar.it/collections/clip-on" />
-    <button id="btnGo" class="primary">前往</button>
-    <button id="btnOpenBatch" class="danger">批量 URL</button>
-    <button id="btnClear">清空</button>
-  </div>
-
-  <div class="main">
-    <div class="browser-pane">
-      <webview id="webview" partition="persist:browser" allowpopups src="https://polar.it/collections/clip-on"></webview>
-      <div class="browser-bar">
-        <button id="btnAutoScroll" class="primary">自动滚动</button>
-        <button id="btnPickNext" class="pick" title="点击后去点网页上的“下一页 / >”按钮，永久记住">指定翻页按钮</button>
-        <button id="btnClearPickNext" title="清除当前网站的自定义翻页按钮">清除指定</button>
-        <label title="每次向下滚动的等待间隔（毫秒），1000ms=1秒">间隔(ms) <input id="scrollIntervalMs" type="number" value="1800" min="100" max="60000" step="100" /></label>
-        <label title="每次向下滚动的像素距离">步长(px) <input id="scrollStepPx" type="number" value="750" min="100" max="5000" step="50" /></label>
-        <label><input id="chkLoadMore" type="checkbox" checked /> 点“加载更多”</label>
-        <input id="loadMoreWords" type="text" value="加载更多,查看更多,下一页,Load more,Show more,Mostra di più,Next" title="逗号分隔按钮关键词" />
-        <label><input id="chkUpgradeOrig" type="checkbox" checked /> 升级原图</label>
-        <span id="batchStatus" class="batch-status"></span>
-      </div>
-    </div>
-
-    <div id="splitter" class="splitter" title="左右拖动调整侧栏宽度">
-      <button id="sideToggleBtn" title="隐藏 / 显示缩略图侧边栏">›</button>
-    </div>
-
-    <div id="sidePane" class="side-pane">
-      <div class="side-header">
-        <div class="side-row">
-          <span>显示 <strong id="countVisible">0</strong> / <span id="countTotal">0</span></span>
-          <div class="side-actions">
-            <button id="btnSelectAll">全选</button>
-            <button id="btnInvertSel">反选</button>
-            <button id="btnOpenFilter">筛选 &amp; 排序</button>
-            <button id="btnScanNow">重新扫描</button>
-            <button id="btnFullShot" title="立即截取当前整个网页长图并保存">长截图</button>
-          </div>
-        </div>
-        <div class="side-row">
-          <span>来源页面:</span>
-          <select id="sourceFilter">
-            <option value="all">全部来源页面</option>
-          </select>
-        </div>
-
-        <div class="pool-box">
-          <div class="pool-head">
-            <span class="pool-title">链接总池子 (<span id="poolCount">0</span>)</span>
-            <span id="poolStatus">粘贴官网链接，逐站自动下载成 0001_域名</span>
-            <button id="btnPoolToggle" style="padding:2px 6px;font-size:11px;">收起</button>
-          </div>
-          <div id="poolBody" class="pool-body">
-            <textarea id="poolUrlsInput" placeholder="每行粘贴一个官网链接（支持1000+个），完成后自动移出并跑下一个&#10;https://example1.com&#10;https://example2.com"></textarea>
-            <div class="pool-ctrl">
-              <label title="每个网站加载后最多向下滚动次数（到底部会自动提前停止）">最多滚动 <input id="poolScrollSteps" type="number" min="0" max="100" value="20" /> 次</label>
-              <label title="打开网址后先等待几秒">等加载 <input id="poolWaitSec" type="number" min="1" max="30" value="3" /> 秒</label>
-              <label title="每个官网下载完后自动截取整页长图保存到同一文件夹"><input id="poolFullScreenshot" type="checkbox" checked /> 截整页长图</label>
-              <label title="每下完一个网站自动清空右侧列表，避免1000站爆内存"><input id="poolClearPerSite" type="checkbox" checked /> 完站清列表</label>
-              <label title="文件夹起始序号，生成 0001_域名">序号 <input id="poolSeqInput" type="number" min="1" max="99999" value="1" style="width:50px;" /></label>
-            </div>
-            <div class="pool-ctrl">
-              <button id="btnPoolStart" class="primary" style="padding:4px 9px;font-size:11px;">开始总池自动下载</button>
-              <button id="btnPoolDedupe" style="padding:4px 7px;font-size:11px;">链接去重</button>
-              <button id="btnPoolClear" style="padding:4px 7px;font-size:11px;">清空池</button>
-              <span class="tip" style="margin-left:auto;">（大小默认不过滤，点“筛选”自定义）</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div id="grid" class="grid"></div>
-
-      <div class="pager">
-        <button id="btnPrevPage">上一页</button>
-        <span id="pageInfo">列表显示：第 1 / 1 页（每页 60 条）</span>
-        <button id="btnNextPage">下一页</button>
-      </div>
-
-      <div class="footer">
-        <div class="frow">
-          <span>格式:</span>
-          <select id="outputFormat">
-            <option value="orig">保留原格式（推荐，保动图/视频）</option>
-            <option value="jpg">静态图转为 JPG</option>
-            <option value="png">静态图转为 PNG</option>
-            <option value="webp">静态图转为 WebP</option>
-          </select>
-          <label title="JPG/WebP 导出质量（40~100）">质量 <input id="outputQuality" type="number" min="40" max="100" value="92" style="width:54px;" /></label>
-          <label><input id="chkDedupMd5" type="checkbox" checked /> MD5去重</label>
-          <label><input id="chkSubfolder" type="checkbox" checked /> 按页面建文件夹</label>
-        </div>
-        <div class="frow">
-          <span>命名:</span>
-          <input id="renameTpl" class="grow" type="text" value="{name}" placeholder="模板：{name} {index:3} {width}x{height} {domain} {title}" />
-          <span id="renamePreview" class="tip" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
-        </div>
-        <div class="frow">
-          <label title="同时下载的图片/视频数量，越大越快（建议 10~20）">并发数 <input id="dlConcurrency" type="number" min="1" max="50" value="12" style="width:52px;" /></label>
-          <label title="每下完一个后的等待间隔，0 为全速下载；限速网站可调 100~500">间隔(ms) <input id="dlDelayMs" type="number" min="0" max="10000" step="50" value="0" style="width:60px;" /></label>
-          <span class="tip">（图片/动图/视频/长截图全支持）</span>
-        </div>
-        <div class="frow">
-          <span>路径:</span>
-          <input id="saveDirInput" class="grow" type="text" readonly />
-          <button id="btnChangeDir">更改</button>
-          <button id="btnOpenDir">打开</button>
-        </div>
-        <div id="progressWrap" class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
-        <div class="status-line">
-          <span id="statusText">就绪（支持图片、动图、视频及整页长截图）</span>
-          <button id="btnSaveAll" class="primary">全部保存 (0)</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="filterModal" class="modal-mask">
-    <div class="modal">
-      <h3>筛选与排序（默认不过滤大小）</h3>
-      <div class="field">
-        <span class="lbl">图片/动图：</span>
-        <label><input type="checkbox" class="f-ext" value="jpg" checked /> JPG</label>
-        <label><input type="checkbox" class="f-ext" value="png" checked /> PNG</label>
-        <label><input type="checkbox" class="f-ext" value="webp" checked /> WebP</label>
-        <label><input type="checkbox" class="f-ext" value="gif" checked /> GIF</label>
-        <label><input type="checkbox" class="f-ext" value="svg" checked /> SVG</label>
-        <label><input type="checkbox" class="f-ext" value="avif" checked /> AVIF</label>
-      </div>
-      <div class="field">
-        <span class="lbl">视频格式：</span>
-        <label><input type="checkbox" class="f-ext" value="mp4" checked /> MP4</label>
-        <label><input type="checkbox" class="f-ext" value="webm" checked /> WebM</label>
-        <label><input type="checkbox" class="f-ext" value="mov" checked /> MOV</label>
-        <label><input type="checkbox" class="f-ext" value="m4v" checked /> M4V</label>
-        <label><input type="checkbox" class="f-ext" value="ogv" checked /> OGV</label>
-      </div>
-      <div class="field">
-        <span class="lbl">宽度 (px)：</span>
-        <input id="minW" type="number" value="0" min="0" /> ~ <input id="maxW" type="number" value="99999" min="0" />
-        <button id="btnPreset200">≥200px</button>
-        <button id="btnPreset500">≥500px</button>
-      </div>
-      <div class="field">
-        <span class="lbl">高度 (px)：</span>
-        <input id="minH" type="number" value="0" min="0" /> ~ <input id="maxH" type="number" value="99999" min="0" />
-      </div>
-      <div class="field">
-        <span class="lbl">包含关键词：</span>
-        <input id="kwInclude" type="text" placeholder="多个用逗号隔开，如 product,clip" />
-      </div>
-      <div class="field">
-        <span class="lbl">排除关键词：</span>
-        <input id="kwExclude" type="text" placeholder="如 icon,logo,avatar" />
-      </div>
-      <div class="field">
-        <span class="lbl">排序方式：</span>
-        <select id="sortBy">
-          <option value="order">抓取顺序</option>
-          <option value="areaDesc">面积从大到小</option>
-          <option value="widthDesc">宽度从大到小</option>
-          <option value="nameAsc">文件名 A→Z</option>
-        </select>
-      </div>
-      <div class="modal-actions">
-        <button id="btnResetFilter">重置</button>
-        <button id="btnCloseFilter">取消</button>
-        <button id="btnApplyFilter" class="primary">应用</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="batchModal" class="modal-mask">
-    <div class="modal">
-      <h3>批量 URL 队列抓取（仅滚动嗅探）</h3>
-      <div class="tip">每行粘贴一个网页链接。如果想要全自动逐站加载并下载到 0001_域名 文件夹，请直接使用右侧「链接总池子」。</div>
-      <textarea id="batchUrlsInput" placeholder="https://example.com/page-1&#10;https://example.com/page-2"></textarea>
-      <div class="field">
-        <span class="lbl">单页最多滚动：</span>
-        <input id="batchMaxSteps" type="number" value="18" min="1" max="500" /> 次
-        <span class="lbl" style="margin-left:10px;width:auto;">加载后等待：</span>
-        <input id="batchWaitSec" type="number" value="3" min="1" max="30" /> 秒
-      </div>
-      <div class="modal-actions">
-        <button id="btnCloseBatch">关闭</button>
-        <button id="btnStartBatch" class="primary">开始批量抓取</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="lightbox" class="modal-mask">
-    <img id="lightboxImg" src="" style="display:none;" />
-    <video id="lightboxVideo" src="" controls autoplay style="display:none;"></video>
-  </div>
-
-  <script src="renderer.js"></script>
-  <script>
-    (() => {
-      const sidePane = document.getElementById('sidePane');
-      const splitter = document.getElementById('splitter');
-      const toggleBtn = document.getElementById('sideToggleBtn');
-      const wv = document.getElementById('webview');
-
-      toggleBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const collapsed = sidePane.classList.toggle('collapsed');
-        splitter.classList.toggle('is-collapsed', collapsed);
-        toggleBtn.textContent = collapsed ? '‹' : '›';
-        toggleBtn.title = collapsed ? '显示缩略图侧边栏' : '隐藏缩略图侧边栏';
+    if (req.method === 'POST' && req.url === '/push-images') {
+      const chunks = [];
+      let total = 0;
+      const MAX_BYTES = 20 * 1024 * 1024;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total <= MAX_BYTES) chunks.push(chunk);
       });
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const count = Array.isArray(payload.images) ? payload.images.length : 0;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('external-images', payload);
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.focus();
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, received: count }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
 
-      let dragging = false;
-      splitter.addEventListener('mousedown', (e) => {
-        if (e.target === toggleBtn || sidePane.classList.contains('collapsed')) return;
-        dragging = true;
-        if (wv) wv.style.pointerEvents = 'none';
-        document.body.style.userSelect = 'none';
-      });
-      window.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        const newW = Math.max(240, Math.min(window.innerWidth - 180, window.innerWidth - e.clientX));
-        sidePane.style.width = newW + 'px';
-      });
-      window.addEventListener('mouseup', () => {
-        if (!dragging) return;
-        dragging = false;
-        if (wv) wv.style.pointerEvents = '';
-        document.body.style.userSelect = '';
-      });
-    })();
-  </script>
-</body>
-</html>
+    res.writeHead(404);
+    res.end('Not Found');
+  });
+
+  server.on('error', (err) => {
+    console.warn('Bridge port unavailable:', err.message);
+  });
+  server.listen(BRIDGE_PORT, '127.0.0.1');
+}
+
+app.on('web-contents-created', (_, contents) => {
+  contents.setUserAgent(CLEAN_UA);
+  try {
+    contents.setBackgroundThrottling(false);
+  } catch {}
+
+  if (contents.getType() === 'webview') {
+    contents.setWindowOpenHandler(() => {
+      if (blockAdPopups) {
+        return { action: 'deny' };
+      }
+      return { action: 'allow' };
+    });
+  }
+});
+
+function createWindow() {
+  browserSession = session.fromPartition(PARTITION);
+  browserSession.setUserAgent(CLEAN_UA, 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7');
+
+  browserSession.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
+    const reqHeaders = { ...details.requestHeaders };
+    setHeaderCaseInsensitive(reqHeaders, 'User-Agent', CLEAN_UA);
+    for (const k of Object.keys(reqHeaders)) {
+      const lk = k.toLowerCase();
+      if (lk === 'sec-ch-ua' || lk === 'sec-ch-ua-full-version-list') {
+        const val = String(reqHeaders[k] || '');
+        if (/electron|imaget/i.test(val)) {
+          reqHeaders[k] = `"Chromium";v="${majorVer}", "Not/A)Brand";v="8", "Google Chrome";v="${majorVer}"`;
+        }
+      }
+    }
+    callback({ requestHeaders: reqHeaders });
+  });
+
+  browserSession.webRequest.onCompleted({ urls: ['<all_urls>'] }, (details) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (details.statusCode < 200 || details.statusCode >= 300) return;
+    if (!/^https?:\/\//i.test(details.url)) return;
+
+    const cleanUrl = details.url.split('?')[0].toLowerCase();
+    if (/\.(m3u8|mpd|m4s|ts)$/i.test(cleanUrl)) return;
+
+    const headers = details.responseHeaders || {};
+    const ctKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type');
+    const ct = ctKey ? headers[ctKey].join(';').toLowerCase() : '';
+
+    const isVideo = details.resourceType === 'media'
+      || ct.includes('video/')
+      || /\.(mp4|webm|mov|m4v|ogv)$/i.test(cleanUrl);
+    const isImage = details.resourceType === 'image'
+      || ct.includes('image/')
+      || /\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)$/i.test(cleanUrl);
+
+    if (!isImage && !isVideo) return;
+
+    const lenKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-length');
+    const size = lenKey ? parseInt(headers[lenKey][0], 10) || 0 : 0;
+
+    mainWindow.webContents.send('image-detected', {
+      url: details.url,
+      mime: ct.split(';')[0].trim(),
+      size,
+      referer: details.referrer || '',
+      mediaType: isVideo ? 'video' : 'image'
+    });
+  });
+
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 900,
+    minWidth: 320,
+    minHeight: 260,
+    resizable: true,
+    maximizable: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      webviewTag: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false
+    }
+  });
+
+  mainWindow.webContents.setBackgroundThrottling(false);
+  mainWindow.loadFile('index.html');
+  startLocalBridge();
+}
+
+ipcMain.handle('get-default-dir', () => path.join(app.getPath('downloads'), 'ImagetPro'));
+
+ipcMain.handle('select-folder', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory']
+  });
+  return res.canceled ? null : res.filePaths[0];
+});
+
+ipcMain.handle('open-folder', async (_, dirPath) => {
+  if (dirPath) {
+    await fs.promises.mkdir(dirPath, { recursive: true });
+    await shell.openPath(dirPath);
+  }
+});
+
+ipcMain.handle('copy-text', (_, text) => {
+  clipboard.writeText(String(text || ''));
+  return true;
+});
+
+ipcMain.handle('begin-batch', (_, batchId) => {
+  batchStates.set(batchId, { hashes: new Set(), usedNames: new Set() });
+  return true;
+});
+
+ipcMain.handle('end-batch', (_, batchId) => {
+  batchStates.delete(batchId);
+  return true;
+});
+
+ipcMain.handle('clear-browser-cache', async () => {
+  try {
+    if (browserSession) await browserSession.clearCache();
+  } catch {}
+  return true;
+});
+
+ipcMain.handle('set-block-popups', (_, enabled) => {
+  blockAdPopups = Boolean(enabled);
+  return true;
+});
+
+ipcMain.handle('set-keep-awake', (_, enabled) => {
+  if (enabled) {
+    if (powerSaveId === null || !powerSaveBlocker.isStarted(powerSaveId)) {
+      powerSaveId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else {
+    if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+      powerSaveBlocker.stop(powerSaveId);
+    }
+    powerSaveId = null;
+  }
+  return true;
+});
+
+ipcMain.handle('capture-webview-slice', async (_, { webContentsId }) => {
+  try {
+    const wc = webContents.fromId(Number(webContentsId));
+    if (!wc || wc.isDestroyed()) {
+      return { ok: false, error: 'WebView not ready' };
+    }
+    const img = await wc.capturePage();
+    if (!img || img.isEmpty()) {
+      return { ok: false, error: 'Empty slice' };
+    }
+    return {
+      ok: true,
+      dataUrl: img.toDataURL(),
+      size: img.getSize()
+    };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+});
+
+function buildStrategies(target, referer) {
+  const makeFetch = (fn) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 90000);
+    return fn(ctrl.signal).finally(() => clearTimeout(timer));
+  };
+
+  return [
+    () => makeFetch((signal) => browserSession.fetch(target, {
+      signal,
+      headers: {
+        'User-Agent': CLEAN_UA,
+        'Accept': MEDIA_ACCEPT,
+        'Referer': referer || target
+      }
+    })),
+    () => makeFetch((signal) => session.defaultSession.fetch(target, {
+      signal,
+      headers: {
+        'User-Agent': CLEAN_UA,
+        'Accept': MEDIA_ACCEPT
+      },
+      referrerPolicy: 'no-referrer'
+    })),
+    () => makeFetch((signal) => net.fetch(target, {
+      signal,
+      headers: {
+        'User-Agent': CLEAN_UA,
+        'Accept': MEDIA_ACCEPT
+      },
+      bypassCustomProtocolHandlers: true
+    }))
+  ];
+}
+
+async function fetchWithStrategies(target, referer) {
+  let host = '';
+  try { host = new URL(target).hostname; } catch {}
+
+  const strategies = buildStrategies(target, referer);
+  const preferred = host && domainStrategyCache.has(host) ? domainStrategyCache.get(host) : 0;
+  const order = [preferred, ...[0, 1, 2].filter(i => i !== preferred)];
+
+  let lastErr = 'Unknown error';
+  for (const idx of order) {
+    try {
+      const resp = await strategies[idx]();
+      if (!resp.ok) {
+        lastErr = `HTTP ${resp.status}`;
+        continue;
+      }
+      const mime = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length === 0) {
+        lastErr = 'Empty body';
+        continue;
+      }
+      if (mime && (mime.includes('text/html') || mime.includes('application/json'))) {
+        lastErr = `Got ${mime} instead of media`;
+        continue;
+      }
+      if (host) domainStrategyCache.set(host, idx);
+      return { ok: true, buf, mime, finalUrl: target };
+    } catch (err) {
+      lastErr = err.name === 'AbortError' ? 'Timeout 90s' : (err.message || String(err));
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+async function streamResponseToTemp(resp, tmpPath) {
+  const md5 = crypto.createHash('md5');
+  let totalBytes = 0;
+  const fh = await fs.promises.open(tmpPath, 'w');
+  try {
+    if (resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length > 0) {
+          const buf = Buffer.from(value);
+          await fh.write(buf);
+          md5.update(buf);
+          totalBytes += buf.length;
+        }
+      }
+    } else {
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length > 0) {
+        await fh.write(buf);
+        md5.update(buf);
+        totalBytes = buf.length;
+      }
+    }
+  } finally {
+    await fh.close();
+  }
+  return { totalBytes, hash: md5.digest('hex') };
+}
+
+ipcMain.handle('download-and-save-direct', async (_, { url, fallbackUrl, referer, batchId, dedupMd5, saveDir, subfolder, filename }) => {
+  try {
+    const targetDir = subfolder ? path.join(saveDir, sanitizeName(subfolder, 70)) : saveDir;
+    await fs.promises.mkdir(targetDir, { recursive: true });
+
+    const tryUrls = fallbackUrl && fallbackUrl !== url ? [url, fallbackUrl] : [url];
+    let lastErr = 'Unknown error';
+
+    for (const target of tryUrls) {
+      let host = '';
+      try { host = new URL(target).hostname; } catch {}
+
+      const strategies = buildStrategies(target, referer);
+      const preferred = host && domainStrategyCache.has(host) ? domainStrategyCache.get(host) : 0;
+      const order = [preferred, ...[0, 1, 2].filter(i => i !== preferred)];
+
+      for (const idx of order) {
+        const tmpPath = path.join(targetDir, `.tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+        try {
+          const resp = await strategies[idx]();
+          if (!resp.ok) {
+            lastErr = `HTTP ${resp.status}`;
+            continue;
+          }
+          const mime = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (mime && (mime.includes('text/html') || mime.includes('application/json'))) {
+            lastErr = `Got ${mime} instead of media`;
+            continue;
+          }
+
+          const { totalBytes, hash } = await streamResponseToTemp(resp, tmpPath);
+          if (totalBytes === 0) {
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            lastErr = 'Empty body';
+            continue;
+          }
+
+          if (host) domainStrategyCache.set(host, idx);
+
+          const st = batchId ? getBatchState(batchId) : { hashes: new Set(), usedNames: new Set() };
+          if (dedupMd5 && batchId) {
+            if (st.hashes.has(hash)) {
+              await fs.promises.unlink(tmpPath).catch(() => {});
+              return { ok: true, duplicate: true, hash };
+            }
+            st.hashes.add(hash);
+          }
+
+          const safeBase = sanitizeName(filename, 80);
+          const safeExt = inferExt(resp.url || target, mime).replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+
+          let finalName = `${safeBase}.${safeExt}`;
+          let nameIdx = 1;
+          while (st.usedNames.has(finalName.toLowerCase()) || fs.existsSync(path.join(targetDir, finalName))) {
+            finalName = `${safeBase}_${nameIdx++}.${safeExt}`;
+          }
+          st.usedNames.add(finalName.toLowerCase());
+
+          const fullPath = path.join(targetDir, finalName);
+          await fs.promises.rename(tmpPath, fullPath);
+          return { ok: true, duplicate: false, path: fullPath };
+        } catch (err) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          lastErr = err.name === 'AbortError' ? 'Timeout 90s' : (err.message || String(err));
+        }
+      }
+    }
+    return { ok: false, error: lastErr };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+});
+
+ipcMain.handle('fetch-image-raw', async (_, { url, fallbackUrl, referer, batchId, dedupMd5 }) => {
+  const tryUrls = fallbackUrl && fallbackUrl !== url ? [url, fallbackUrl] : [url];
+  let lastErr = 'Unknown error';
+
+  for (const target of tryUrls) {
+    const res = await fetchWithStrategies(target, referer);
+    if (!res.ok) {
+      lastErr = res.error;
+      continue;
+    }
+
+    const hash = crypto.createHash('md5').update(res.buf).digest('hex');
+    if (dedupMd5 && batchId) {
+      const st = getBatchState(batchId);
+      if (st.hashes.has(hash)) {
+        return { ok: true, duplicate: true, hash };
+      }
+      st.hashes.add(hash);
+    }
+
+    return {
+      ok: true,
+      duplicate: false,
+      buffer: res.buf,
+      mime: res.mime,
+      ext: inferExt(res.finalUrl, res.mime),
+      hash,
+      finalUrl: res.finalUrl
+    };
+  }
+  return { ok: false, error: lastErr };
+});
+
+ipcMain.handle('save-image-file', async (_, { batchId, buffer, saveDir, subfolder, filename, ext }) => {
+  try {
+    const targetDir = subfolder ? path.join(saveDir, sanitizeName(subfolder, 70)) : saveDir;
+    await fs.promises.mkdir(targetDir, { recursive: true });
+
+    const st = batchId ? getBatchState(batchId) : { usedNames: new Set() };
+    const safeBase = sanitizeName(filename, 80);
+    const safeExt = (ext || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+
+    let finalName = `${safeBase}.${safeExt}`;
+    let idx = 1;
+    while (st.usedNames.has(finalName.toLowerCase()) || fs.existsSync(path.join(targetDir, finalName))) {
+      finalName = `${safeBase}_${idx++}.${safeExt}`;
+    }
+    st.usedNames.add(finalName.toLowerCase());
+
+    const fullPath = path.join(targetDir, finalName);
+    await fs.promises.writeFile(fullPath, Buffer.from(buffer));
+    return { ok: true, path: fullPath };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+});
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => {
+  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+    powerSaveBlocker.stop(powerSaveId);
+  }
+  if (process.platform !== 'darwin') app.quit();
+});
