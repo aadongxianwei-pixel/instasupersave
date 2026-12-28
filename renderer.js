@@ -18,8 +18,8 @@ const btnNextPage = document.getElementById('btnNextPage');
 const sourceFilterEl = document.getElementById('sourceFilter');
 
 const PAGE_SIZE = 60;
-const SELECTOR_STORE_KEY = 'ipCustomNextSelectors';
-const POOL_STORE_KEY = 'ipUrlPoolV1';
+const SELECTOR_STORE_KEY = 'wmpCustomNextSelectors';
+const POOL_STORE_KEY = 'wmpUrlPoolV1';
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv']);
 const ALL_DEFAULT_EXTS = ['jpg', 'png', 'webp', 'gif', 'svg', 'avif', 'mp4', 'webm', 'mov', 'm4v', 'ogv'];
 
