@@ -1,10 +1,14 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents } = require('electron');
+ const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard, net, webContents, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
 
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 const chromeVer = process.versions.chrome || '126.0.0.0';
 const majorVer = chromeVer.split('.')[0];
@@ -16,6 +20,8 @@ const PARTITION = 'persist:browser';
 const BRIDGE_PORT = 17890;
 let mainWindow;
 let browserSession;
+let blockAdPopups = true;
+let powerSaveId = null;
 
 const batchStates = new Map();
 const domainStrategyCache = new Map();
@@ -122,6 +128,18 @@ function startLocalBridge() {
 
 app.on('web-contents-created', (_, contents) => {
   contents.setUserAgent(CLEAN_UA);
+  try {
+    contents.setBackgroundThrottling(false);
+  } catch {}
+
+  if (contents.getType() === 'webview') {
+    contents.setWindowOpenHandler(() => {
+      if (blockAdPopups) {
+        return { action: 'deny' };
+      }
+      return { action: 'allow' };
+    });
+  }
 });
 
 function createWindow() {
@@ -187,10 +205,12 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       webviewTag: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false
     }
   });
 
+  mainWindow.webContents.setBackgroundThrottling(false);
   mainWindow.loadFile('index.html');
   startLocalBridge();
 }
@@ -233,7 +253,25 @@ ipcMain.handle('clear-browser-cache', async () => {
   return true;
 });
 
-// 截取当前 webview 可见画面切片（供滚动拼接整页长图用）
+ipcMain.handle('set-block-popups', (_, enabled) => {
+  blockAdPopups = Boolean(enabled);
+  return true;
+});
+
+ipcMain.handle('set-keep-awake', (_, enabled) => {
+  if (enabled) {
+    if (powerSaveId === null || !powerSaveBlocker.isStarted(powerSaveId)) {
+      powerSaveId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else {
+    if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+      powerSaveBlocker.stop(powerSaveId);
+    }
+    powerSaveId = null;
+  }
+  return true;
+});
+
 ipcMain.handle('capture-webview-slice', async (_, { webContentsId }) => {
   try {
     const wc = webContents.fromId(Number(webContentsId));
@@ -487,5 +525,8 @@ ipcMain.handle('save-image-file', async (_, { batchId, buffer, saveDir, subfolde
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => {
+  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+    powerSaveBlocker.stop(powerSaveId);
+  }
   if (process.platform !== 'darwin') app.quit();
 });
