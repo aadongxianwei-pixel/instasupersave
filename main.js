@@ -4,6 +4,9 @@ const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
 
+app.setName('WebMediaPool');
+if (process.platform === 'win32') app.setAppUserModelId('com.local.webmediapool');
+
 // 拦截 Electron 31 帧销毁导致的底层竞态异常，防止弹出报错框打断批量任务
 process.on('uncaughtException', (err) => {
   const msg = err && err.message ? err.message : String(err);
@@ -30,8 +33,8 @@ const CLEAN_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 const MEDIA_ACCEPT = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,video/*,*/*;q=0.8';
 app.userAgentFallback = CLEAN_UA;
 
-const PARTITION = 'persist:browser';
-const BRIDGE_PORT = 17890;
+const PARTITION = 'persist:webmediapool';
+const BRIDGE_PORT = 17895;
 let mainWindow;
 let browserSession;
 let blockAdPopups = true;
@@ -99,7 +102,7 @@ function startLocalBridge() {
 
     if (req.method === 'GET' && req.url === '/ping') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, app: 'ImagetPro' }));
+      res.end(JSON.stringify({ ok: true, app: 'WebMediaPool' }));
       return;
     }
 
@@ -168,7 +171,7 @@ function createWindow() {
         const lk = k.toLowerCase();
         if (lk === 'sec-ch-ua' || lk === 'sec-ch-ua-full-version-list') {
           const val = String(reqHeaders[k] || '');
-          if (/electron|imaget/i.test(val)) {
+          if (/electron|imaget|webmediapool/i.test(val)) {
             reqHeaders[k] = `"Chromium";v="${majorVer}", "Not/A)Brand";v="8", "Google Chrome";v="${majorVer}"`;
           }
         }
@@ -235,7 +238,7 @@ function createWindow() {
   startLocalBridge();
 }
 
-ipcMain.handle('get-default-dir', () => path.join(app.getPath('downloads'), 'ImagetPro'));
+ipcMain.handle('get-default-dir', () => path.join(app.getPath('downloads'), 'WebMediaPool'));
 
 ipcMain.handle('select-folder', async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
