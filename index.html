@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>ImagetPro v2.4</title>
+  <title>WebMediaPool v1.0</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
@@ -150,7 +150,7 @@
 </head>
 <body>
   <div class="topbar">
-    <span class="brand">ImagetPro v2.4</span>
+    <span class="brand">WebMediaPool</span>
     <button id="btnBack" title="后退">←</button>
     <button id="btnForward" title="前进">→</button>
     <button id="btnReload" title="刷新">↻</button>
@@ -162,7 +162,7 @@
 
   <div class="main">
     <div class="browser-pane">
-      <webview id="webview" partition="persist:browser" allowpopups webpreferences="backgroundThrottling=no" src="https://polar.it/collections/clip-on"></webview>
+      <webview id="webview" partition="persist:webmediapool" allowpopups webpreferences="backgroundThrottling=no" src="https://polar.it/collections/clip-on"></webview>
       <div class="browser-bar">
         <button id="btnAutoScroll" class="primary">自动滚动</button>
         <button id="btnPickNext" class="pick" title="点击后去点网页上的“下一页 / >”按钮，永久记住">指定翻页按钮</button>
