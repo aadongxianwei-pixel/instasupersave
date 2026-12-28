@@ -13,5 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   saveImageFile: (payload) => ipcRenderer.invoke('save-image-file', payload),
   downloadAndSaveDirect: (payload) => ipcRenderer.invoke('download-and-save-direct', payload),
   captureWebviewSlice: (payload) => ipcRenderer.invoke('capture-webview-slice', payload),
-  clearBrowserCache: () => ipcRenderer.invoke('clear-browser-cache')
+  clearBrowserCache: () => ipcRenderer.invoke('clear-browser-cache'),
+  setBlockPopups: (enabled) => ipcRenderer.invoke('set-block-popups', enabled),
+  setKeepAwake: (enabled) => ipcRenderer.invoke('set-keep-awake', enabled)
 });
