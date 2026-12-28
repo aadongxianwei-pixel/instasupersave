@@ -40,6 +40,15 @@ let statsTimer = null;
 let lastPageClickTime = 0;
 let selectedSource = 'all';
 
+// ========== 弹窗与广告拦截控制 ==========
+const chkBlockPopups = document.getElementById('chkBlockPopups');
+const chkAutoCloseAds = document.getElementById('chkAutoCloseAds');
+const btnCloseAdsNow = document.getElementById('btnCloseAdsNow');
+
+chkBlockPopups.addEventListener('change', () => {
+  window.api.setBlockPopups(chkBlockPopups.checked);
+});
+
 // ========== 翻页按钮自定义 ==========
 let customNextSelectors = {};
 try {
@@ -152,6 +161,7 @@ let filterState = {
 (async () => {
   saveDir = await window.api.getDefaultDir();
   saveDirInput.value = saveDir;
+  window.api.setBlockPopups(chkBlockPopups.checked);
   loadPoolState();
   updateRenamePreview();
   updateCounters();
@@ -600,6 +610,106 @@ async function scanDomImages(includeBg = false) {
   } catch {}
 }
 
+async function closeInPageAdsAndModals(force = false) {
+  if (!force && !chkAutoCloseAds.checked) return 0;
+  try {
+    return await webview.executeJavaScript(`
+      (() => {
+        let closed = 0;
+        const isCaptcha = (el) => {
+          const s = ((el.id || '') + ' ' + (el.className || '') + ' ' + (el.getAttribute('src') || '')).toString().toLowerCase();
+          return /turnstile|recaptcha|hcaptcha|captcha|challenge/.test(s);
+        };
+        const isVisible = (el) => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 6 || r.height < 6) return false;
+          const st = getComputedStyle(el);
+          return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
+        };
+
+        const closeWords = ['×', '✕', '✖', '╳', 'x', 'close', 'dismiss', 'no thanks', 'maybe later', 'skip', '关闭', '跳过', '跳过广告', '不再提示', 'accept', 'accept all', 'agree', 'got it'];
+        const modalRoots = Array.from(document.querySelectorAll(
+          '[role="dialog"], [aria-modal="true"], [class*="modal" i], [class*="popup" i], [class*="pop-up" i], [class*="newsletter" i], [class*="cookie" i], [class*="consent" i], [class*="interstitial" i], [id*="modal" i], [id*="popup" i], [id*="cookie" i], [class*="ad-box" i], [class*="ads" i], [id*="google_ads" i]'
+        ));
+
+        for (const root of modalRoots) {
+          if (!isVisible(root) || isCaptcha(root)) continue;
+          const tag = root.tagName.toLowerCase();
+          if (tag === 'body' || tag === 'html' || tag === 'header' || tag === 'nav') continue;
+
+          const st = getComputedStyle(root);
+          const z = parseInt(st.zIndex, 10) || 0;
+          const isFloating = st.position === 'fixed' || st.position === 'sticky' || st.position === 'absolute' || z >= 50 || root.getAttribute('role') === 'dialog';
+          if (!isFloating) continue;
+
+          const btns = root.querySelectorAll('button, [role="button"], a, span, i, svg');
+          let clickedBtn = false;
+          for (const b of btns) {
+            if (!isVisible(b) || isCaptcha(b)) continue;
+            if (b.tagName === 'A') {
+              const href = (b.getAttribute('href') || '').trim();
+              if (href && !href.startsWith('#') && !href.startsWith('javascript:')) continue;
+            }
+            const txt = (b.innerText || b.textContent || '').trim().toLowerCase();
+            const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+            const title = (b.getAttribute('title') || '').toLowerCase();
+            const cls = (b.className || '').toString().toLowerCase();
+
+            const matchText = txt && txt.length <= 22 && closeWords.includes(txt);
+            const matchAttr = /close|dismiss|shut|cancel/.test(aria + ' ' + title + ' ' + cls);
+            if (matchText || matchAttr) {
+              try { b.click(); clickedBtn = true; closed++; break; } catch {}
+            }
+          }
+
+          if (!clickedBtn || isVisible(root)) {
+            const r = root.getBoundingClientRect();
+            const vw = window.innerWidth, vh = window.innerHeight;
+            if (z >= 100 || root.getAttribute('role') === 'dialog' || (r.width >= vw * 0.7 && r.height >= vh * 0.5)) {
+              if (!root.querySelector('iframe[src*="challenges.cloudflare"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]')) {
+                root.style.setProperty('display', 'none', 'important');
+                closed++;
+              }
+            }
+          }
+        }
+
+        const vw = window.innerWidth, vh = window.innerHeight;
+        document.querySelectorAll('div, section, aside').forEach(el => {
+          if (isCaptcha(el)) return;
+          const st = getComputedStyle(el);
+          if (st.position !== 'fixed') return;
+          const z = parseInt(st.zIndex, 10) || 0;
+          if (z < 900) return;
+          const r = el.getBoundingClientRect();
+          if (r.width >= vw * 0.85 && r.height >= vh * 0.85) {
+            if (!el.querySelector('iframe[src*="challenges.cloudflare"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]')) {
+              el.style.setProperty('display', 'none', 'important');
+              closed++;
+            }
+          }
+        });
+
+        if (getComputedStyle(document.documentElement).overflow === 'hidden') {
+          document.documentElement.style.setProperty('overflow', 'auto', 'important');
+        }
+        if (document.body && getComputedStyle(document.body).overflow === 'hidden') {
+          document.body.style.setProperty('overflow', 'auto', 'important');
+        }
+        return closed;
+      })();
+    `);
+  } catch {
+    return 0;
+  }
+}
+
+btnCloseAdsNow.addEventListener('click', async () => {
+  const n = await closeInPageAdsAndModals(true);
+  statusText.textContent = n > 0 ? `已关闭/隐藏 ${n} 个页面弹窗或广告` : '当前页面未检测到可关闭的弹窗广告';
+});
+
 function loadImgFromDataUrl(dataUrl) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -609,7 +719,6 @@ function loadImgFromDataUrl(dataUrl) {
   });
 }
 
-// 真实滚动一屏一屏截取并自动拼接成完整整页长图
 async function takeFullPageScreenshot(subfolderOverride = null) {
   try {
     const wcId = webview.getWebContentsId();
@@ -644,7 +753,6 @@ async function takeFullPageScreenshot(subfolderOverride = null) {
     const slices = [];
 
     try {
-      // 第 1 屏：滚回最顶部，保留完整顶部导航栏
       await webview.executeJavaScript('window.scrollTo(0, 0);').catch(() => {});
       await wait(320);
 
@@ -654,7 +762,6 @@ async function takeFullPageScreenshot(subfolderOverride = null) {
       }
       slices.push({ dataUrl: first.dataUrl, actualY: 0 });
 
-      // 如果页面超过一屏，先隐藏吸顶/悬浮导航栏再逐屏向下滚动截取
       if (maxCssH > metrics.viewH + 5) {
         await webview.executeJavaScript(`
           (() => {
@@ -676,14 +783,10 @@ async function takeFullPageScreenshot(subfolderOverride = null) {
         let lastActualY = 0;
         const stepH = Math.max(100, metrics.viewH - 20);
         for (let targetY = stepH; targetY < maxCssH; targetY += stepH) {
-          const actualY = await webview.executeJavaScript(`
-            new Promise(resolve => {
-              window.scrollTo(0, ${targetY});
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY)));
-            });
-          `).catch(() => -1);
+          await webview.executeJavaScript(`window.scrollTo(0, ${targetY});`).catch(() => {});
+          await wait(280);
+          const actualY = await webview.executeJavaScript('window.scrollY').catch(() => -1);
 
-          await wait(240);
           if (actualY < 0 || actualY <= lastActualY) break;
           lastActualY = actualY;
 
@@ -695,7 +798,6 @@ async function takeFullPageScreenshot(subfolderOverride = null) {
         }
       }
     } finally {
-      // 恢复被隐藏的吸顶元素并回到页面顶部
       await webview.executeJavaScript(`
         (() => {
           if (Array.isArray(window.__ipHiddenFixed)) {
@@ -707,7 +809,6 @@ async function takeFullPageScreenshot(subfolderOverride = null) {
       `).catch(() => {});
     }
 
-    // 用离屏 Canvas 把每一屏精准拼接成一张长图
     const loadedImgs = [];
     for (const s of slices) {
       const imgEl = await loadImgFromDataUrl(s.dataUrl);
@@ -1251,7 +1352,7 @@ function clearMediaList() {
   renderCurrentPage();
 }
 
-// ========== 链接总池子：先下滑加载整页 -> 下载全部媒体 -> 滚动拼接整页长图保存 -> 下一站 ==========
+// ========== 链接总池子：先关广告 -> 下滑加载整页 -> 下载全部媒体 -> 滚动拼接整页长图 -> 下一站 ==========
 btnPoolStart.addEventListener('click', async () => {
   if (poolRunning) {
     poolAbort = true;
@@ -1273,93 +1374,103 @@ btnPoolStart.addEventListener('click', async () => {
   poolAbort = false;
   btnPoolStart.textContent = '停止总池任务';
   btnPoolStart.className = 'danger';
+  await window.api.setKeepAwake(true);
 
   const totalAtStart = queue.length;
   let processedSites = 0;
   let totalFilesSaved = 0;
   let seqNum = Math.max(1, Number(poolSeqInput.value) || 1);
 
-  while (queue.length > 0 && !poolAbort) {
-    const targetUrl = queue[0];
-    const domain = getDomain(targetUrl);
-    const folderName = `${String(seqNum).padStart(4, '0')}_${domain}`;
-    const scrollSteps = Math.max(0, Math.min(100, Number(poolScrollStepsEl.value) || 0));
-    const waitMs = Math.max(1, Math.min(30, Number(poolWaitSecEl.value) || 3)) * 1000;
+  try {
+    while (queue.length > 0 && !poolAbort) {
+      const targetUrl = queue[0];
+      const domain = getDomain(targetUrl);
+      const folderName = `${String(seqNum).padStart(4, '0')}_${domain}`;
+      const scrollSteps = Math.max(0, Math.min(100, Number(poolScrollStepsEl.value) || 0));
+      const waitMs = Math.max(1, Math.min(30, Number(poolWaitSecEl.value) || 3)) * 1000;
 
-    if (poolClearPerSiteEl.checked) {
-      clearMediaList();
-    }
+      if (poolClearPerSiteEl.checked) {
+        clearMediaList();
+      }
 
-    poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 加载 ${domain} → ${folderName}`;
-    const loadOk = await loadUrlAndWait(targetUrl, 22000);
-    if (poolAbort) break;
-
-    if (!loadOk) {
-      poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 跳过无法打开的网址: ${domain}`;
-    } else {
-      await wait(waitMs);
+      poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 加载 ${domain} → ${folderName}`;
+      const loadOk = await loadUrlAndWait(targetUrl, 22000);
       if (poolAbort) break;
-      await scanDomImages(true);
 
-      let lastHeight = 0;
-      let stall = 0;
-      for (let step = 0; step < scrollSteps; step++) {
+      if (!loadOk) {
+        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 跳过无法打开的网址: ${domain}`;
+      } else {
+        await wait(waitMs);
         if (poolAbort) break;
-        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] ${domain} 下滑加载整页 ${step + 1}/${scrollSteps} (已抓 ${imagesMap.size})`;
-        const scrollInfo = await webview.executeJavaScript(`
-          (() => {
-            window.scrollBy(0, ${getScrollStepPx()});
-            const h = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
-            const atBottom = (window.scrollY + window.innerHeight) >= (h - 30);
-            return { h, atBottom };
-          })();
-        `).catch(() => ({ h: 0, atBottom: false }));
 
-        await wait(getScrollIntervalMs());
-        await scanDomImages(false);
-
-        if (scrollInfo.atBottom && scrollInfo.h === lastHeight) {
-          stall++;
-          if (stall >= 2) break;
-        } else {
-          stall = 0;
-          lastHeight = scrollInfo.h;
-        }
-      }
-
-      if (!poolAbort) {
-        await wait(1200);
+        await closeInPageAdsAndModals(false);
         await scanDomImages(true);
-      }
 
-      const targets = getVisibleSorted().filter(i => i.selected);
-      if (targets.length > 0 && !poolAbort) {
-        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在下载 ${folderName} (${targets.length} 个媒体)...`;
-        const dlRes = await downloadBatch(targets, folderName);
-        totalFilesSaved += dlRes.done;
-      }
+        let lastHeight = 0;
+        let stall = 0;
+        for (let step = 0; step < scrollSteps; step++) {
+          if (poolAbort) break;
+          poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] ${domain} 下滑加载整页 ${step + 1}/${scrollSteps} (已抓 ${imagesMap.size})`;
+          const scrollInfo = await webview.executeJavaScript(`
+            (() => {
+              window.scrollBy(0, ${getScrollStepPx()});
+              const h = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+              const atBottom = (window.scrollY + window.innerHeight) >= (h - 30);
+              return { h, atBottom };
+            })();
+          `).catch(() => ({ h: 0, atBottom: false }));
 
-      if (!poolAbort && poolFullScreenshotEl.checked) {
-        poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在滚动拼接整页长图...`;
-        const shotRes = await takeFullPageScreenshot(folderName);
-        if (shotRes && shotRes.ok) {
-          totalFilesSaved += 1;
+          await wait(getScrollIntervalMs());
+          await closeInPageAdsAndModals(false);
+          await scanDomImages(false);
+
+          if (scrollInfo.atBottom && scrollInfo.h === lastHeight) {
+            stall++;
+            if (stall >= 2) break;
+          } else {
+            stall = 0;
+            lastHeight = scrollInfo.h;
+          }
+        }
+
+        if (!poolAbort) {
+          await wait(1200);
+          await closeInPageAdsAndModals(false);
+          await scanDomImages(true);
+        }
+
+        const targets = getVisibleSorted().filter(i => i.selected);
+        if (targets.length > 0 && !poolAbort) {
+          poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在下载 ${folderName} (${targets.length} 个媒体)...`;
+          const dlRes = await downloadBatch(targets, folderName);
+          totalFilesSaved += dlRes.done;
+        }
+
+        if (!poolAbort && poolFullScreenshotEl.checked) {
+          poolStatusEl.textContent = `[${processedSites + 1}/${totalAtStart}] 正在滚动拼接整页长图...`;
+          await closeInPageAdsAndModals(false);
+          const shotRes = await takeFullPageScreenshot(folderName);
+          if (shotRes && shotRes.ok) {
+            totalFilesSaved += 1;
+          }
         }
       }
+
+      if (poolAbort) break;
+
+      queue.shift();
+      seqNum++;
+      processedSites++;
+      poolSeqInput.value = seqNum;
+      poolUrlsInput.value = queue.join('\n');
+      savePoolState();
+
+      if (processedSites % 25 === 0) {
+        await window.api.clearBrowserCache();
+      }
     }
-
-    if (poolAbort) break;
-
-    queue.shift();
-    seqNum++;
-    processedSites++;
-    poolSeqInput.value = seqNum;
-    poolUrlsInput.value = queue.join('\n');
-    savePoolState();
-
-    if (processedSites % 25 === 0) {
-      await window.api.clearBrowserCache();
-    }
+  } finally {
+    await window.api.setKeepAwake(false);
   }
 
   if (poolClearPerSiteEl.checked && !poolAbort) {
@@ -1398,6 +1509,7 @@ document.getElementById('btnStartBatch').addEventListener('click', async () => {
     batchStatus.textContent = `批量 ${i + 1}/${urls.length}：加载中...`;
     await loadUrlAndWait(urls[i]);
     await wait(waitMs);
+    await closeInPageAdsAndModals(false);
     await scanDomImages(true);
 
     let lastHeight = 0, stall = 0;
@@ -1456,11 +1568,14 @@ document.getElementById('btnClear').addEventListener('click', clearMediaList);
 document.getElementById('btnScanNow').addEventListener('click', () => scanDomImages(true));
 
 webview.addEventListener('did-navigate', (e) => { urlInput.value = e.url; updatePickStatus(); });
-webview.addEventListener('did-finish-load', () => {
+webview.addEventListener('did-finish-load', async () => {
   const curUrl = cleanPageUrl(webview.getURL());
   const curTitle = safePageTitle();
   if (curUrl && curTitle) urlTitleCache.set(curUrl, curTitle);
   updatePickStatus();
+  if (!poolRunning) {
+    await closeInPageAdsAndModals(false);
+  }
   scanDomImages(true);
 });
 
